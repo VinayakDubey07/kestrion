@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2027-01-02
+
+### Fixed
+- **MCP SDK 2.x compatibility pin**: the `mcp` extra now resolves to `mcp>=1.5.0,<2`. The MCP SDK's 2.x line is a breaking rename release (`FastMCP` → `MCPServer`, `streamablehttp_client` → `streamable_http_client`, `Tool.inputSchema` → `input_schema`), and Kestrion's live-verified MCP client/server are written against the 1.x API surface — with 2.x installed, `kestrion.mcp.server` fails at import and the stdio transport crashes at teardown. All 13 MCP tests pass against `mcp 1.30.0` (latest 1.x, alongside current `anyio 4.14`). Migrating to the 2.x SDK is now tracked on the roadmap.
+
 ## [0.8.0] - 2027-01-01
 
 ### Added

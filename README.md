@@ -8,7 +8,7 @@ A durable-execution-first framework for building production AI agents.
 [![CI](https://github.com/VinayakDubey07/kestrion/actions/workflows/ci.yml/badge.svg)](https://github.com/VinayakDubey07/kestrion/actions/workflows/ci.yml)
 [![PyPI Downloads](https://img.shields.io/pypi/dm/kestrion.svg)](https://pypi.org/project/kestrion/)
 
-Status: **v0.8.0 — actively developed**. Published on PyPI. Core engine, the `Agent`/`@tool` decorator API,
+Status: **v0.8.1 — actively developed**. Published on PyPI. Core engine, the `Agent`/`@tool` decorator API,
 three LLM providers, a live-verified MCP client and server, a CLI, **twenty-five** agentic features
 (vision/multi-modal support, multi-step approval chains, time-boxed approvals, parallel tool calls, sub-agents, multi-agent
 handoff, memory/context compaction, human-in-the-loop input, enterprise secret management, advanced context window management, swarm routing via supervisor nodes, dynamic tool discovery, visual playground builder, browser automation, Vercel Generative UI, secure code sandboxing, JSON mode / structured outputs, Retrieval-Augmented Generation / RAG, Data Loss Prevention / PII Redaction, Cross-Run Episodic Memory, Computer-Use Desktop Automation, Real-Time Streaming Server, **Multi-Verse Execution**, **First-Class Pydantic Tool Schemas**, and **Live WebSocket Dashboard with Interactive Trace DAG**), and a **DAG-based async scheduler** for multi-agent

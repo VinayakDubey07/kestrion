@@ -187,10 +187,11 @@ Since we've moved significantly faster than the original 3-month pace, these are
 
 ## Next Candidate Features — Month 4+
 
-The 25-feature baseline is solid. These are the 5 highest-leverage next items:
+The 25-feature baseline is solid. These are the 6 highest-leverage next items:
 
 1. **Autonomous Tool-Smithing** — When the agent encounters a task requiring a missing tool, dispatch a Tool-Smith sub-agent to synthesize Python code, validate it in `CodeSandboxToolkit`, and dynamically register it in `ToolRegistry`.
 2. **Budget Guardrails (Cost Circuit Breaker)** — Hard/soft token and USD caps per run. Soft cap injects a graceful warning into the agent's context; hard cap emits `BUDGET_EXHAUSTED` and terminates cleanly.
 3. **Shadow Mode Replay Evals** — Replay historical SQLite runs from `seq=0` against updated models or prompt changes with automated LLM-as-a-judge comparison diffs and regression scorecards.
 4. **Chronos Visual Scrubber** — Interactive time-travel debugging slider in `kestrion dashboard`. Scrub through any run's event sequence and fork a new universe from any step with a single click.
 5. **Event Subscriptions & Webhooks** — A pub/sub mechanism to hook into engine events (`on("waiting_on_human") -> send_slack_message()`).
+6. **Migrate to MCP SDK 2.x** — the 2.x SDK renames `FastMCP` → `MCPServer` (`mcp.server.mcpserver`), `streamablehttp_client` → `streamable_http_client`, and `Tool.inputSchema` → `input_schema`. Until this lands, the `mcp` extra is pinned to `mcp>=1.5.0,<2` (see CHANGELOG 0.8.1). Port with compat shims so both SDK lines keep working, mirroring the optional-import fallback pattern already used in `cli/dashboard.py`.
