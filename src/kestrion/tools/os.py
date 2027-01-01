@@ -13,7 +13,10 @@ from kestrion.agent.decorators import tool
 try:
     import pyautogui
     from PIL import ImageGrab
-except ImportError:
+except Exception:  # ImportError when the [os] extra isn't installed — but
+    # pyautogui also raises KeyError('DISPLAY') at import time on headless
+    # Linux. Either way the toolkit is unusable, but the rest of kestrion.tools
+    # must still import cleanly (tools/__init__.py imports this module).
     pyautogui = None  # type: ignore
     ImageGrab = None  # type: ignore
 

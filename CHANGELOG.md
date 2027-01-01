@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Headless-Linux import safety for `kestrion.tools`**: `tools/os.py` only caught `ImportError` around the optional pyautogui import, but pyautogui raises `KeyError: 'DISPLAY'` at import time on headless Linux — which crashed the entire `kestrion.tools` package import (and test collection on headless CI runners). The guard now catches any import-time exception; the package imports cleanly, and `OSToolkit()` still raises its clear "install kestrion[os]" error at construction time.
+
 ## [0.8.1] - 2027-01-02
 
 ### Fixed
