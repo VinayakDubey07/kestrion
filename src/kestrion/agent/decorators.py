@@ -15,7 +15,7 @@ import functools
 import inspect
 import re
 import time
-from typing import Any, Callable, Union, get_args, get_origin, get_type_hints
+from typing import Any, Callable, Union, cast, get_args, get_origin, get_type_hints
 
 from kestrion.core.types import Tool, ToolResult, ToolSpec
 
@@ -238,7 +238,9 @@ class _FunctionTool(Tool):
             # 1. If explicit args_schema was passed to @tool(args_schema=...)
             if self.args_schema is not None and _is_pydantic_model(self.args_schema):
                 clean_args = {k: v for k, v in call_kwargs.items() if not k.startswith("_")}
-                validated = self.args_schema.model_validate(clean_args)
+                # mypy can't narrow `type` through the _is_pydantic_model guard;
+                # at runtime args_schema is a verified Pydantic BaseModel subclass.
+                validated = cast(Any, self.args_schema).model_validate(clean_args)
                 if self._single_pydantic_param and self._single_pydantic_param in self._sig_params:
                     call_kwargs[self._single_pydantic_param] = validated
                 else:

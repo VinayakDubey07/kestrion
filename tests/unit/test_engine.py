@@ -180,8 +180,8 @@ async def test_resume_from_independent_engine_after_approval(tmp_store):
     assert paused_state.status == RunStatus.WAITING_ON_HUMAN
 
     # Simulate the approval being granted, then persist that as a new
-    # checkpoint — this models what a real approval-persistence layer
-    # would do (see Engine.approve_pending_tool's NotImplementedError).
+    # checkpoint — the same fact that Engine.approve_pending_tool() /
+    # Agent.approve() now record and persist in a single call.
     paused_state.scratch["_approved_tools"] = {"mutate": True}
     from datetime import datetime, timezone
     from kestrion.core.types import Checkpoint, new_id

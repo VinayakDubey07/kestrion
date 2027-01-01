@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
+
 ### Added
 - **First-Class Pydantic Model Support for `@tool` (#11)**: Native `pydantic.BaseModel` support for tool parameters. `@tool` automatically generates OpenAPI-compliant JSON schemas with field constraints (`ge`, `le`, `regex`, `Field(description=...)`) and deserializes incoming arguments into validated model instances with automatic error feedback to the model.
 - **Live WebSocket Dashboard with Interactive Trace DAG (#14, #15)**: Modern real-time web dashboard (`kestrion dashboard`) with WebSocket streaming connection. Features interactive visual DAG state-machine rendering (`__entry__` ➔ `__llm__` ➔ `__tools__`), branching universe visualizer, and step-by-step token and cost telemetry.
@@ -19,9 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **PEP 561 `py.typed` packaging**: Shipped type marker in wheel distributions so downstream consumers get full type-checking support.
 - **Local CI runner (`scripts/ci_check.sh`)**: One-command runner mirroring GitHub Actions CI pipeline (ruff, mypy, pytest with coverage gate).
 - **Unit test suite expansion**: Added test suites for `compat.py`, `vercel.py` streaming adapter, FastMCP server branches, structured logging, pydantic tools, dashboard templates, and OTel GenAI conventions (210+ tests passing).
+- **`kestrion.__version__`**: the package now exposes its version at import time via `kestrion._version`.
 
 ### Fixed
 - **Engine, Scheduler, Sandbox, and Provider Hardening (#18-#25)**: Resolved core edge cases including graceful sandbox cleanup, tool schema resolution edge cases, and provider timeout propagation.
+- **Stale version metadata**: `kestrion._version` and the CLI `--version` fallback were stuck at `0.6.0`; both now report `0.8.0`. The CLI version test no longer hardcodes a version string, so version bumps can't break CI.
+- **CI type-check hygiene**: fixed 9 pre-existing `mypy` errors in `cli/dashboard.py` (optional `websockets` fallback imports, `ws_info` dict typing) and `agent/decorators.py` (Pydantic `model_validate` typing), so the `mypy` CI gate passes cleanly.
+- **Stable lint gate**: pinned `[tool.ruff.lint]` in `pyproject.toml` to ruff's long-standing default rule set (`E4,E7,E9,F`). Newer ruff releases expanded the default selection, which is what had been breaking the `Lint (ruff)` CI step on every push; the gate is now deterministic across ruff upgrades. Adopting the newer rule families (`I`, `UP`, `B`, `S`, ...) is a deliberate follow-up.
 
 ## [0.7.1] - 2026-10-11
 

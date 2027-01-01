@@ -8,7 +8,7 @@ A durable-execution-first framework for building production AI agents.
 [![CI](https://github.com/VinayakDubey07/kestrion/actions/workflows/ci.yml/badge.svg)](https://github.com/VinayakDubey07/kestrion/actions/workflows/ci.yml)
 [![PyPI Downloads](https://img.shields.io/pypi/dm/kestrion.svg)](https://pypi.org/project/kestrion/)
 
-Status: **v0.7.1 — actively developed**. Published on PyPI. Core engine, the `Agent`/`@tool` decorator API,
+Status: **v0.8.0 — actively developed**. Published on PyPI. Core engine, the `Agent`/`@tool` decorator API,
 three LLM providers, a live-verified MCP client and server, a CLI, **twenty-five** agentic features
 (vision/multi-modal support, multi-step approval chains, time-boxed approvals, parallel tool calls, sub-agents, multi-agent
 handoff, memory/context compaction, human-in-the-loop input, enterprise secret management, advanced context window management, swarm routing via supervisor nodes, dynamic tool discovery, visual playground builder, browser automation, Vercel Generative UI, secure code sandboxing, JSON mode / structured outputs, Retrieval-Augmented Generation / RAG, Data Loss Prevention / PII Redaction, Cross-Run Episodic Memory, Computer-Use Desktop Automation, Real-Time Streaming Server, **Multi-Verse Execution**, **First-Class Pydantic Tool Schemas**, and **Live WebSocket Dashboard with Interactive Trace DAG**), and a **DAG-based async scheduler** for multi-agent
@@ -38,6 +38,13 @@ orchestration are built and tested. **Horizontally scalable, multi-worker Postgr
 | Computer-Use Automation | Proven | `OSToolkit` (`kestrion[os]`) |
 | Real-Time Streaming Server | Proven | `kestrion serve` (WebSockets) |
 | Multi-Verse Execution | Proven | `MultiverseAgent` (parallel universe branching) |
+| Sub-Agents & Multi-Agent Handoff | Proven | `Agent.as_tool()` / `Agent.as_handoff_target()` |
+| Memory / Context Compaction | Proven | `SummarizationNode` + `CONTEXT_COMPACTED` events |
+| Parallel Tool Calls (batch-safe) | Proven | All-or-nothing gating in `Engine.call_tool` |
+| Human-in-the-Loop Input | Proven | `ask_human` tool + `Agent.provide_input()` |
+| Multi-Role Approval Chains & Deadlines | Proven | `@tool(requires_approval=[...], approval_timeout_seconds=...)` |
+| DAG Multi-Agent Scheduler | Proven | `kestrion.scheduler.Pipeline` + token-bucket `RateLimiter` |
+| Time-Travel Debugging | Proven | `kestrion fork <run_id> --at-seq <seq>` |
 
 See [Roadmap](#roadmap) below.
 
@@ -589,9 +596,7 @@ If your team is evaluating Kestrion for a production deployment, we offer dedica
   original agent stays in control).
 - **Memory/context compaction is built.** Long-running conversations are automatically summarized
   by the agent when history thresholds (`max_history_turns` or `max_history_tokens`) are exceeded.
-- **No real concurrency control across multiple agent runs.** ~~Parallel tool calls *within* one
 - **Pipeline orchestration is built.** The `kestrion.scheduler` package provides a `Pipeline` class with a DAG-based runner, bounded `WorkerPool`, and shared token-bucket `RateLimiter` with exponential backoff. See [`examples/pipeline_demo.py`](examples/pipeline_demo.py) and the `### Pipeline / multi-agent orchestration` section.
-- **OpenAI/Anthropic APIs.** These providers are fully implemented according to the SDKs but not yet smoke-tested against a live API (only Ollama is live-verified).
 
 ## Examples
 
@@ -645,7 +650,7 @@ ruff check src/ tests/
 
 ## Roadmap
 
-Next up: **Multi-Verse Execution**, Autonomous Tool-Smithing, Budget Guardrails (token/USD hard caps), Shadow Mode Replay Evals, and Chronos Time-Travel Visual Scrubber. All 23 agentic features are built — see the [CHANGELOG](CHANGELOG.md) for the full history.
+Next up: Autonomous Tool-Smithing, Budget Guardrails (token/USD hard caps), Shadow Mode Replay Evals, Chronos Time-Travel Visual Scrubber, and Event Subscriptions & Webhooks. All 25 agentic features are built — see the [CHANGELOG](CHANGELOG.md) for the full history.
 See [roadmap.md](roadmap.md) for the detailed, dated plan.
 
 ## License

@@ -2,7 +2,7 @@
 
 This document describes how Kestrion is actually built — the core abstractions, how they compose,
 and the specific design decisions behind the durability guarantees the project is built around.
-It reflects the code as it exists at `v0.6.0`, not the aspirational end state. Where something is
+It reflects the code as it exists at `v0.8.0`, not the aspirational end state. Where something is
 designed but not implemented, that's called out explicitly rather than glossed over.
 
 ## 1. The central idea: state is derived, never mutated
@@ -42,7 +42,8 @@ kestrion/
 ├── store/
 │   ├── sqlite_store.py — SQLite CheckpointStore implementation
 │   ├── postgres_store.py — PostgreSQL CheckpointStore implementation
-│   └── memory_store.py — In-memory CheckpointStore implementation
+│   ├── memory_store.py — In-memory CheckpointStore implementation
+│   └── episodic_memory.py — SQLite FTS5 episodic memory (zero external deps)
 ├── agent/
 │   ├── agent.py        — Agent class, the ergonomic user-facing API
 │   ├── decorators.py   — @tool, turning Python functions into Tool objects
@@ -60,14 +61,31 @@ kestrion/
 │   ├── worker_pool.py  — task worker pool
 │   └── rate_limiter.py — rate-limiter logic for API endpoints
 ├── telemetry/
-│   └── otel.py        — OpenTelemetry integration
+│   └── otel.py        — OpenTelemetry integration (GenAI semantic conventions)
+├── observability/
+│   └── logging.py     — structured NDJSON logging (JSONLogFormatter)
+├── multiverse/
+│   └── __init__.py    — MultiverseAgent, UniverseConfig, judge strategies
+├── rag/
+│   ├── base.py        — VectorStore protocol
+│   ├── chroma_store.py — ChromaDB-backed vector store
+│   └── memory_store.py — zero-dependency in-memory vector store
+├── tools/
+│   ├── browser.py         — BrowserToolkit (Playwright, kestrion[browser])
+│   ├── sandbox.py         — CodeSandboxToolkit (subprocess / Docker modes)
+│   ├── os.py              — OSToolkit computer-use automation (kestrion[os])
+│   ├── memory_toolkit.py  — episodic-memory tools (save_memory, search_memory)
+│   └── rag_toolkit.py     — RAGToolkit (ingest + vector search tools)
+├── adapters/
+│   └── vercel.py      — Vercel Data Stream Protocol streaming adapter
 ├── cli/
 │   ├── main.py        — CLI parser and command handlers
 │   ├── deploy.py      — Kubernetes manifest generator
-│   └── dashboard.py   — HTTP backend for the visual dashboard
+│   ├── dashboard.py   — HTTP backend for the visual dashboard
+│   └── serve.py       — real-time WebSocket streaming server
 └── mcp/
     ├── client.py      — Model Context Protocol client
-    └── server.py      — Model Context Protocol server UIs
+    └── server.py      — Model Context Protocol server (serve_agent)
 ```
 
 Two architectural rules hold across every module boundary in this list:
@@ -459,8 +477,10 @@ they're either separate concerns or not yet built):
 - **Enterprise Secret Management** (`core/secrets.py`) — built! Resolves credentials at runtime (via `EnvVarSecretProvider` or custom providers) and intercepts them during `Engine.call_tool` before they ever hit `AgentState.scratch` or the event log, preventing leaks into the durable SQLite/Postgres stores.
 - **Advanced Context Window Management** (`core/nodes.py`, `_fold`) — built! Solves the massive DB serialization bloat of long-running agents. The `SummarizationNode` watches conversation length and triggers an `EventType.CONTEXT_COMPACTED` event. The `Engine._fold` hook cleanly replaces the massive `history` list with a bounded `{"type": "summary", "content": "..."}` block, ensuring O(1) storage scale.
 - **Time-Travel Debugging (Run Forking)** (`Engine.fork`) — built! Uses the immutable event log to seamlessly branch off past checkpoints (`kestrion fork <run_id> --at-seq <seq>`), allowing developers to debug failures and replay runs without starting over.
-- **`agent/graph.py`** — empty stub. Multi-step workflows are possible today via raw `Node`
-  classes directly; this would add a more ergonomic builder API on top.
+- **An ergonomic graph-builder API** — `agent/graph.py` (formerly an empty stub) has been
+  removed from the package. Multi-step workflows are built today via raw `Node` classes
+  directly; a fluent builder API on top remains a candidate future improvement, not a
+  capability gap.
 
 See the project's `README.md` "Known gaps" section and `roadmap.md` for what's planned versus
 implemented at any given time.

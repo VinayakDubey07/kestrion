@@ -13,16 +13,16 @@ try:
     from websockets.asyncio.server import serve as ws_serve, broadcast
 except ImportError:
     try:
-        from websockets.server import serve as ws_serve
-        broadcast = None
+        from websockets.server import serve as ws_serve  # type: ignore[attr-defined, no-redef]
+        broadcast = None  # type: ignore[assignment]
     except ImportError:
-        ws_serve = None
-        broadcast = None
+        ws_serve = None  # type: ignore[assignment, misc]
+        broadcast = None  # type: ignore[assignment]
 
 
 class DashboardHTTPHandler(BaseHTTPRequestHandler):
     db_path = "kestrion_runs.db"
-    ws_info = {"enabled": False, "ws_port": None, "ws_url": None}
+    ws_info: dict[str, bool | int | str | None] = {"enabled": False, "ws_port": None, "ws_url": None}
 
     def log_message(self, format, *args):
         # Silence standard HTTP logs to keep CLI output clean

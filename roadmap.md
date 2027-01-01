@@ -1,9 +1,14 @@
 # Kestrion — Roadmap (Next 3 Months)
 
-**Baseline:** `v0.7.1`, live on PyPI. Core engine, `Agent`/`@tool` API, 3 LLM
-providers (Ollama live-verified; Anthropic/OpenAI doc-verified only), a live-verified MCP client,
-and all 23 agentic features (approval chains, timeouts, parallel tool calls, sub-agents, multi-agent handoff, memory compaction, human-in-the-loop input, secret management, advanced context window management, native vision/multi-modal support, swarm routing, dynamic tool discovery, visual playground builder, browser automation, Generative UI streaming, secure code sandboxing, JSON mode / structured outputs, Retrieval-Augmented Generation / RAG, Data Loss Prevention / PII Redaction, Cross-Run Episodic Memory, Computer-Use Desktop Automation, Real-Time Streaming Server, and Multi-Verse Execution)
+**Baseline:** `v0.8.0`, live on PyPI. Core engine, `Agent`/`@tool` API, 3 LLM
+providers (Ollama live-verified; Anthropic/OpenAI doc-verified only), a live-verified MCP client
+and server, and all 25 agentic features (approval chains, timeouts, parallel tool calls, sub-agents, multi-agent handoff, memory compaction, human-in-the-loop input, secret management, advanced context window management, native vision/multi-modal support, swarm routing, dynamic tool discovery, visual playground builder, browser automation, Generative UI streaming, secure code sandboxing, JSON mode / structured outputs, Retrieval-Augmented Generation / RAG, Data Loss Prevention / PII Redaction, Cross-Run Episodic Memory, Computer-Use Desktop Automation, Real-Time Streaming Server, Multi-Verse Execution, first-class Pydantic tool schemas, and the live WebSocket trace-DAG dashboard)
 are built and tested.
+
+> **Status (v0.8.0):** everything in Months 1–3 below shipped — multi-agent handoff, `Agent.approve()`,
+> the MCP server side, `core/errors.py`, the docs folder, the DAG scheduler (Option A), and the CLI +
+> `kestrion deploy` (Option B). The only open item from this plan is **real-API-key smoke verification
+> for Anthropic/OpenAI**. Current work is the "Next Candidate Features — Month 4+" list at the bottom.
 
 **Pace assumption:** weekday evenings + weekend mornings, ~10-13 hrs/week — the same pace
 established in the original build plan. Each month below is sized to that, not to an idealized
@@ -72,7 +77,8 @@ currently "implemented but unverified" become "verified," and the MCP story beco
 - Define `KestrionError` as a base, with specific subclasses, so calling code can catch broadly or
   specifically — small, contained, improves the experience of anyone building on top of this
 - `agent/graph.py` stays deferred — still not a capability gap (raw `Node` classes cover the same
-  workflows today), lower priority than everything else this month
+  workflows today), lower priority than everything else this month. *(The stub file has since been
+  removed; a fluent graph-builder API remains a candidate future improvement.)*
 
 **Exit criteria:** every provider in the README's comparison table is either live-verified or
 explicitly marked otherwise — no silent gaps. MCP works in both directions. Error handling is
@@ -86,8 +92,8 @@ consistent across the codebase, not ad hoc per module.
 — and the most-requested remaining production feature gets at least a working first pass.
 
 ### Week 9: Finish the docs folder
-- `docs/index.md` — still empty; a short landing page tying `getting-started.md`, the concept docs,
-  and `architecture.md` together
+- ~~`docs/index.md` — still empty~~ **(BUILT)** — the landing page now ties `getting-started.md`,
+  the concept docs, and `architecture.md` together
 - `docs/api-reference/` — generate from docstrings now (mkdocs + mkdocstrings, or similar), rather
   than hand-write — by month 3, the API surface is stable enough that this won't immediately go stale
 - A concepts doc for parallel tool calls and one for sub-agents/handoff specifically — currently
@@ -181,7 +187,7 @@ Since we've moved significantly faster than the original 3-month pace, these are
 
 ## Next Candidate Features — Month 4+
 
-The 23-feature baseline is solid. These are the 5 highest-leverage next items:
+The 25-feature baseline is solid. These are the 5 highest-leverage next items:
 
 1. **Autonomous Tool-Smithing** — When the agent encounters a task requiring a missing tool, dispatch a Tool-Smith sub-agent to synthesize Python code, validate it in `CodeSandboxToolkit`, and dynamically register it in `ToolRegistry`.
 2. **Budget Guardrails (Cost Circuit Breaker)** — Hard/soft token and USD caps per run. Soft cap injects a graceful warning into the agent's context; hard cap emits `BUDGET_EXHAUSTED` and terminates cleanly.
