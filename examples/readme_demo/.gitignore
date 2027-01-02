@@ -1,0 +1,4 @@
+# Recording / run artifacts — never commit these
+*.cast
+*.db
+.demo_run_id

@@ -25,6 +25,15 @@ approval gates, and observability follow from that one decision, rather than bei
 
 ## The demo that matters: pause on approval
 
+<p align="center">
+  <img src=".github/images/demo-pause-resume.gif" width="720" alt="A real Kestrion run: the agent reads cluster state, hits the scale_service approval gate and pauses as waiting_on_human; the process is hard-killed with SIGKILL; kestrion trace shows the event log survived the crash; a brand-new process approves and resumes the run to completion" />
+  <br />
+  <sub>A real run: the agent reads cluster state, hits the <code>scale_service</code> approval gate and pauses.
+  The process is <strong>hard-killed</strong> mid-run — then a <strong>brand-new process</strong> approves and
+  resumes it from the same store file. Local <code>qwen3.5</code> via Ollama; no API key.
+  Scripts: <a href="examples/readme_demo">examples/readme_demo</a>.</sub>
+</p>
+
 A mutating action marked `requires_approval=True` cannot execute until a human says so — the *run itself*
 pauses, enforced centrally by the engine, not by code discipline in every tool.
 
@@ -163,7 +172,7 @@ flowchart TD
         Provider["🔌 LLMProvider Interface"]:::llm
         Anthropic["AnthropicProvider"]:::llm
         OpenAI["OpenAIProvider (Gemini, etc)"]:::llm
-        Ollama["RobustOllamaProvider"]:::llm
+        Ollama["OllamaProvider"]:::llm
 
         Provider -.-> Anthropic
         Provider -.-> OpenAI
