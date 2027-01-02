@@ -1,18 +1,227 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/images/logo-dark.svg" />
+    <img src=".github/images/logo.svg" width="420" alt="Kestrion — a durable-execution-first framework for production AI agents" />
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/kestrion/"><img src="https://img.shields.io/pypi/v/kestrion.svg?color=blue" alt="PyPI version" /></a>
+  <a href="https://pypi.org/project/kestrion/"><img src="https://img.shields.io/pypi/dm/kestrion.svg" alt="PyPI downloads" /></a>
+  <a href="https://pypi.org/project/kestrion/"><img src="https://img.shields.io/pypi/pyversions/kestrion.svg" alt="Python versions" /></a>
+  <a href="https://github.com/VinayakDubey07/kestrion/actions/workflows/ci.yml"><img src="https://github.com/VinayakDubey07/kestrion/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License" /></a>
+</p>
+
 # Kestrion
 
-A durable-execution-first framework for building production AI agents.
+**Production AI agents that pause for humans and survive crashes — because state is an event log, not a variable.**
 
-[![PyPI version](https://img.shields.io/pypi/v/kestrion.svg?color=blue)](https://pypi.org/project/kestrion/)
-[![Python](https://img.shields.io/pypi/pyversions/kestrion.svg)](https://pypi.org/project/kestrion/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![CI](https://github.com/VinayakDubey07/kestrion/actions/workflows/ci.yml/badge.svg)](https://github.com/VinayakDubey07/kestrion/actions/workflows/ci.yml)
-[![PyPI Downloads](https://img.shields.io/pypi/dm/kestrion.svg)](https://pypi.org/project/kestrion/)
+[v0.8.1 on PyPI](https://pypi.org/project/kestrion/) · 25 agentic features, every one tested · Apache 2.0
 
-Status: **v0.8.1 — actively developed**. Published on PyPI. Core engine, the `Agent`/`@tool` decorator API,
-three LLM providers, a live-verified MCP client and server, a CLI, **twenty-five** agentic features
-(vision/multi-modal support, multi-step approval chains, time-boxed approvals, parallel tool calls, sub-agents, multi-agent
-handoff, memory/context compaction, human-in-the-loop input, enterprise secret management, advanced context window management, swarm routing via supervisor nodes, dynamic tool discovery, visual playground builder, browser automation, Vercel Generative UI, secure code sandboxing, JSON mode / structured outputs, Retrieval-Augmented Generation / RAG, Data Loss Prevention / PII Redaction, Cross-Run Episodic Memory, Computer-Use Desktop Automation, Real-Time Streaming Server, **Multi-Verse Execution**, **First-Class Pydantic Tool Schemas**, and **Live WebSocket Dashboard with Interactive Trace DAG**), and a **DAG-based async scheduler** for multi-agent
-orchestration are built and tested. **Horizontally scalable, multi-worker Postgres support** and rate-limited scheduler are built.
+Most agent frameworks are strong at *authoring* an agent loop. Kestrion is built around a narrower, tougher bet:
+**state is never mutated directly — it's derived by folding an immutable log of events.** Crash recovery,
+approval gates, and observability follow from that one decision, rather than being bolted on later.
+
+## The demo that matters: pause on approval
+
+A mutating action marked `requires_approval=True` cannot execute until a human says so — the *run itself*
+pauses, enforced centrally by the engine, not by code discipline in every tool.
+
+```python
+import asyncio
+from kestrion.agent.agent import Agent
+from kestrion.agent.decorators import tool
+from kestrion.llm.anthropic_provider import AnthropicProvider
+
+@tool
+def get_cluster_state() -> dict:
+    """Read current deployment replica counts."""
+    return {"deployment": "checkout-api", "replicas": 2}
+
+@tool(requires_approval=True)
+def apply_manifest(yaml: str) -> dict:
+    """kubectl apply a manifest against the cluster."""
+    return {"applied": True}
+
+async def main():
+    agent = Agent(
+        provider=AnthropicProvider(model="claude-sonnet-4-6"),
+        tools=[get_cluster_state, apply_manifest],
+        store="sqlite:///agent_runs.db",
+    )
+    result = await agent.run("Check checkout-api and scale it up by one if it's under 3 replicas")
+    print(result.status)   # "waiting_on_human" — paused BEFORE the mutating call
+    print(result.output)
+
+asyncio.run(main())
+```
+
+And the part that makes it *durable*: resuming works from a completely independent process — a brand-new
+process sharing only the store file. Approving is a one-liner:
+
+```python
+# Anywhere else, any time later:
+result = await agent.approve(run_id)
+print(result.status)  # "completed"
+```
+
+That guarantee is the same one that makes crash recovery free: any process holding the event log can
+reconstruct a run's exact state and continue it.
+
+## Install
+
+```bash
+pip install kestrion            # zero required dependencies
+```
+
+Every integration is an optional extra — an Ollama-only user never installs the `anthropic` or `openai` packages:
+
+<table>
+<tr>
+<td width="33%" valign="top"><b>LLM providers</b><br />
+<sub>Ollama is live-verified end to end; Anthropic and OpenAI are implemented against documented API shapes (see Known gaps).</sub><br />
+<code>pip install kestrion[ollama]</code><br />
+<code>pip install kestrion[anthropic]</code><br />
+<code>pip install kestrion[openai]</code>
+</td>
+<td width="33%" valign="top"><b>Integrations</b><br />
+<sub>MCP client & server, browser automation, RAG, computer-use.</sub><br />
+<code>pip install kestrion[mcp]</code><br />
+<code>pip install kestrion[browser]</code><br />
+<code>pip install kestrion[chroma]</code>
+</td>
+<td width="33%" valign="top"><b>Everything</b><br />
+<sub>All providers, MCP, Postgres store, OTel, Playwright, ChromaDB, desktop automation.</sub><br />
+<code>pip install kestrion[all]</code><br />
+<sub>Postgres only:</sub> <code>kestrion[postgres]</code>
+</td>
+</tr>
+</table>
+
+## Why Kestrion
+
+- **Crash recovery is the default.** Any process — the original one or a brand new one — can reconstruct a
+  run's exact state from the store and continue it.
+- **Human-approval gates pause the run itself**, not just a function call. A tool marked as requiring
+  approval can't be invoked without it, enforced centrally by `Engine.call_tool`.
+- **Observability comes from the same log everything else does** — token counts, cost, and full trace
+  history, not a separate system bolted on after.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    %% Define Styles
+    classDef user fill:#eef2ff,stroke:#6366f1,stroke-width:2px,color:#312e81
+    classDef agent fill:#f0fdf4,stroke:#22c55e,stroke-width:2px,color:#14532d
+    classDef engine fill:#fffbeb,stroke:#f59e0b,stroke-width:2px,color:#78350f
+    classDef store fill:#f8fafc,stroke:#cbd5e1,stroke-width:2px,color:#334155
+    classDef llm fill:#fdf4ff,stroke:#d946ef,stroke-width:2px,color:#701a75
+    classDef tools fill:#ecfdf5,stroke:#10b981,stroke-width:2px,color:#064e3b
+
+    %% Actors & High Level
+    User(("🧑‍💻 User / App")):::user
+    Agent["🤖 Agent (kestrion.agent.Agent)"]:::agent
+
+    User -- "run('Fix the bug...')" --> Agent
+
+    %% Core Engine Flow
+    subgraph Core ["Core Execution Engine"]
+        Engine["⚙️ Engine (State Machine)"]:::engine
+        State["📦 AgentState (scratch dict)"]:::engine
+
+        Node_Entry("Node: __entry__"):::engine
+        Node_LLM("Node: __llm__"):::engine
+        Node_Tools("Node: __tools__"):::engine
+
+        Engine --> State
+        Engine -. "Routes" .-> Node_Entry
+        Node_Entry --> Node_LLM
+        Node_LLM -- "Requires Tool" --> Node_Tools
+        Node_Tools -- "Tool Output" --> Node_LLM
+        Node_LLM -- "Final Answer" --> Finish(("End")):::engine
+    end
+
+    Agent -- "Drives" --> Engine
+
+    %% Storage Layer
+    subgraph Storage ["Persistence (SQLite)"]
+        Store[("💽 SQLiteCheckpointStore")]:::store
+        Checkpoints[/"Table: checkpoints"\]:::store
+        Events[/"Table: events"\]:::store
+
+        Store --> Checkpoints
+        Store --> Events
+    end
+
+    Engine -- "Log Event / Save Checkpoint" --> Store
+    Store -- "Fork / Resume / Time-Travel" --> Engine
+
+    %% LLM Providers
+    subgraph Models ["LLM Provider Abstraction"]
+        Provider["🔌 LLMProvider Interface"]:::llm
+        Anthropic["AnthropicProvider"]:::llm
+        OpenAI["OpenAIProvider (Gemini, etc)"]:::llm
+        Ollama["RobustOllamaProvider"]:::llm
+
+        Provider -.-> Anthropic
+        Provider -.-> OpenAI
+        Provider -.-> Ollama
+    end
+
+    Node_LLM -- "complete()" --> Provider
+
+    %% Tools
+    subgraph Toolkit ["Tool Execution"]
+        LocalTools["Local Functions (@tool)"]:::tools
+        Approval["Human-in-the-Loop Gates"]:::tools
+        Sandbox["CodeSandboxToolkit"]:::tools
+    end
+
+    Node_Tools -- "Executes" --> LocalTools
+    Node_Tools -- "Wait for Approval" --> Approval
+    LocalTools -.-> Sandbox
+```
+
+## What you can build
+
+<table>
+<tr>
+<td width="33%" valign="top"><b>Approval-gated ops agents</b><br /><sub>Safe read tools auto-run; anything mutating waits for a human. Infrastructure agents, ops bots, anything touching a database or cluster.</sub></td>
+<td width="33%" valign="top"><b>Multi-step sign-off workflows</b><br /><sub>Approval chains across roles ("engineer" AND "manager"), optionally with a deadline after which the request expires.</sub></td>
+<td width="33%" valign="top"><b>Agents that survive restarts</b><br /><sub>Deploy, crash the process, resume from a different one. <code>agent.resume(run_id)</code> works from a totally different process than the one that started the run.</sub></td>
+</tr>
+<tr>
+<td valign="top"><b>Delegating agent teams</b><br /><sub>Sub-agents via <code>Agent.as_tool()</code> (approval propagates to the parent) and full conversation handoff via <code>Agent.as_handoff_target()</code>.</sub></td>
+<td valign="top"><b>MCP-connected agents</b><br /><sub>Consume tools from real MCP servers, or expose a whole agent as an MCP server for Claude Code — with approval gating intact both ways.</sub></td>
+<td valign="top"><b>DAG-orchestrated pipelines</b><br /><sub><code>kestrion.scheduler.Pipeline</code>: concurrent researchers, a synthesizer waiting on both, token-bucket rate limits, every run in the shared store.</sub></td>
+</tr>
+</table>
+
+## Features at a glance
+
+| | Feature | How |
+|--|---------|-----|
+| 🛡️ | **Approval gates** — the run itself pauses | `@tool(requires_approval=True)` |
+| 👥 | **Multi-role approval chains** | `@tool(requires_approval=["engineer", "manager"])` |
+| ⏱️ | **Time-boxed approvals** — expire, don't hang | `@tool(approval_timeout_seconds=3600)` |
+| ⏯️ | **Crash recovery** — resume from any process | `agent.resume(run_id)` |
+| 🕰️ | **Time-travel debugging** | `kestrion fork <run_id> --at-seq <seq>` |
+| 👤 | **Human-in-the-loop input** | `ask_human` tool + `agent.provide_input()` |
+| 🤖 | **Sub-agents & handoff** | `Agent.as_tool()` / `Agent.as_handoff_target()` |
+| 🔌 | **MCP, both directions** | `MCPClient.stdio()` / `serve_agent()` |
+| 🖼️ | **Vision / multi-modal** | `TextBlock` / `ImageBlock` |
+| ✅ | **Structured outputs (JSON mode)** | `Agent(output_schema=Employee)` |
+| 🧱 | **Pydantic tool schemas** | `BaseModel` directly in `@tool` signatures |
+| 🧪 | **Secure code sandbox** | `CodeSandboxToolkit` |
+| 📚 | **RAG / vector search** | `RAGToolkit` + `VectorStore` |
+| 🔀 | **Multi-verse execution** | `MultiverseAgent` |
+| 📡 | **Real-time streaming** | `stream_to_vercel` / `kestrion serve` |
+| 📊 | **Live trace-DAG dashboard** | `kestrion dashboard` |
+
+<details>
+<summary><strong>Full feature table — 30 capabilities, each with its proof</strong></summary>
 
 | Feature | Status | Proof |
 |---------|--------|-------|
@@ -46,205 +255,12 @@ orchestration are built and tested. **Horizontally scalable, multi-worker Postgr
 | DAG Multi-Agent Scheduler | Proven | `kestrion.scheduler.Pipeline` + token-bucket `RateLimiter` |
 | Time-Travel Debugging | Proven | `kestrion fork <run_id> --at-seq <seq>` |
 
-See [Roadmap](#roadmap) below.
+</details>
 
-## Why Kestrion
+## Usage guide
 
-Most agent frameworks are strong at *authoring* an agent loop. Kestrion is built around a narrower,
-specific bet: **state is never mutated directly — it's derived by folding an immutable log of
-events.** That single decision is what makes the following true by construction, not by careful
-discipline on the part of whoever writes a given agent:
-
-- **Crash recovery is the default.** Any process — the original one or a brand new one — can
-  reconstruct a run's exact state from the store and continue it.
-- **Human-approval gates pause the run itself**, not just a function call. A tool marked as
-  requiring approval can't be invoked without it, enforced centrally by the engine.
-- **Observability comes from the same log everything else does** — token counts, cost, and full
-  trace history, not a separate system bolted on after.
-
-## Architecture
-
-```mermaid
-flowchart TD
-    %% Define Styles
-    classDef user fill:#eef2ff,stroke:#6366f1,stroke-width:2px,color:#312e81
-    classDef agent fill:#f0fdf4,stroke:#22c55e,stroke-width:2px,color:#14532d
-    classDef engine fill:#fffbeb,stroke:#f59e0b,stroke-width:2px,color:#78350f
-    classDef store fill:#f8fafc,stroke:#cbd5e1,stroke-width:2px,color:#334155
-    classDef llm fill:#fdf4ff,stroke:#d946ef,stroke-width:2px,color:#701a75
-    classDef tools fill:#ecfdf5,stroke:#10b981,stroke-width:2px,color:#064e3b
-
-    %% Actors & High Level
-    User(("🧑‍💻 User / App")):::user
-    Agent["🤖 Agent (kestrion.agent.Agent)"]:::agent
-    
-    User -- "run('Fix the bug...')" --> Agent
-    
-    %% Core Engine Flow
-    subgraph Core ["Core Execution Engine"]
-        Engine["⚙️ Engine (State Machine)"]:::engine
-        State["📦 AgentState (scratch dict)"]:::engine
-        
-        Node_Entry("Node: __entry__"):::engine
-        Node_LLM("Node: __llm__"):::engine
-        Node_Tools("Node: __tools__"):::engine
-        
-        Engine --> State
-        Engine -. "Routes" .-> Node_Entry
-        Node_Entry --> Node_LLM
-        Node_LLM -- "Requires Tool" --> Node_Tools
-        Node_Tools -- "Tool Output" --> Node_LLM
-        Node_LLM -- "Final Answer" --> Finish(("End")):::engine
-    end
-    
-    Agent -- "Drives" --> Engine
-    
-    %% Storage Layer
-    subgraph Storage ["Persistence (SQLite)"]
-        Store[("💽 SQLiteCheckpointStore")]:::store
-        Checkpoints[/"Table: checkpoints"\]:::store
-        Events[/"Table: events"\]:::store
-        
-        Store --> Checkpoints
-        Store --> Events
-    end
-    
-    Engine -- "Log Event / Save Checkpoint" --> Store
-    Store -- "Fork / Resume / Time-Travel" --> Engine
-    
-    %% LLM Providers
-    subgraph Models ["LLM Provider Abstraction"]
-        Provider["🔌 LLMProvider Interface"]:::llm
-        Anthropic["AnthropicProvider"]:::llm
-        OpenAI["OpenAIProvider (Gemini, etc)"]:::llm
-        Ollama["RobustOllamaProvider"]:::llm
-        
-        Provider -.-> Anthropic
-        Provider -.-> OpenAI
-        Provider -.-> Ollama
-    end
-    
-    Node_LLM -- "complete()" --> Provider
-    
-    %% Tools
-    subgraph Toolkit ["Tool Execution"]
-        LocalTools["Local Functions (@tool)"]:::tools
-        Approval["Human-in-the-Loop Gates"]:::tools
-        Sandbox["CodeSandboxToolkit"]:::tools
-    end
-    
-    Node_Tools -- "Executes" --> LocalTools
-    Node_Tools -- "Wait for Approval" --> Approval
-    LocalTools -.-> Sandbox
-```
-
-## Install
-
-```bash
-pip install kestrion[anthropic]   # or [openai], [ollama], [mcp], [browser], or [all]
-```
-
-Each LLM provider and MCP support are optional extras. If you only use Ollama, you never need the
-`anthropic` or `openai` packages installed.
-
-## Quickstart
-
-```python
-import asyncio
-from kestrion.agent.agent import Agent
-from kestrion.agent.decorators import tool
-from kestrion.llm.anthropic_provider import AnthropicProvider
-
-@tool
-def get_cluster_state() -> dict:
-    """Read current deployment replica counts."""
-    return {"deployment": "checkout-api", "replicas": 2}
-
-@tool(requires_approval=True)
-def apply_manifest(yaml: str) -> dict:
-    """kubectl apply a manifest against the cluster."""
-    # real kubectl call would go here
-    return {"applied": True}
-
-async def main():
-    agent = Agent(
-        provider=AnthropicProvider(model="claude-sonnet-4-6"),
-        tools=[get_cluster_state, apply_manifest],
-        store="sqlite:///agent_runs.db",
-    )
-    result = await agent.run("Check checkout-api and scale it up by one if it's under 3 replicas")
-    print(result.status)   # "waiting_on_human" — paused before the mutating call
-    print(result.output)
-
-asyncio.run(main())
-```
-
-The run pauses with `status=waiting_on_human` the moment the model decides to call
-`apply_manifest`, since that tool is marked `requires_approval=True`. Nothing executes against the
-real cluster until that's explicitly approved.
-
-### Resuming a paused run
-
-Resuming works from a completely independent process — this is the actual crash-recovery
-guarantee. Approving a paused run is a clean one-liner:
-
-```python
-# Anywhere else, any time later, sharing only the same store file:
-result = await agent.approve(run_id)
-print(result.status)  # "completed"
-```
-
-### Calling REST or SOAP APIs from a tool
-
-`@tool` wraps any Python function, so calling an external API is no different from any other
-tool — there's no special Kestrion API for this:
-
-```python
-import httpx
-from kestrion.agent.decorators import tool
-
-@tool
-def get_order_status(order_id: str) -> dict:
-    """Fetch order status from the orders API."""
-    response = httpx.get(f"https://api.example.com/orders/{order_id}", timeout=10.0)
-    response.raise_for_status()
-    return response.json()
-```
-
-Any exception the function raises — a timeout, a 4xx/5xx, a connection error — is automatically
-caught and turned into a clean `ToolResult.error` rather than crashing the run, exactly like every
-other tool. What's **not** automatic: timeouts, retries, and secrets handling are on you to write
-explicitly. See [`examples/rest_api_tool`](examples/rest_api_tool) for the patterns that matter in
-practice. SOAP follows the identical shape with `zeep` instead of `httpx`.
-
-### First-class Pydantic model schemas for tools
-
-Tools can accept strongly-typed Pydantic `BaseModel` instances directly as arguments. Kestrion automatically extracts the nested JSON schema, exposes field descriptions and validation constraints to the model provider, and parses incoming JSON payloads directly into validated model instances:
-
-```python
-from pydantic import BaseModel, Field
-from kestrion.agent.decorators import tool
-
-class ClusterScaleRequest(BaseModel):
-    service_name: str = Field(description="Name of the deployment/service to scale")
-    target_replicas: int = Field(ge=1, le=20, description="Target number of pods (1-20)")
-    canary: bool = Field(default=False, description="Whether to scale as canary rollout")
-
-@tool(requires_approval=True)
-def scale_service(request: ClusterScaleRequest) -> dict:
-    """Scale a microservice deployment with strict validation rules."""
-    # request is automatically validated and injected as ClusterScaleRequest
-    return {
-        "status": "scaled",
-        "service": request.service_name,
-        "replicas": request.target_replicas,
-        "canary": request.canary,
-    }
-```
-
-If an LLM produces arguments failing Pydantic validation (e.g. `target_replicas=50`), `@tool` returns a clean `ToolResult.error` with the validation error message back to the LLM so it can correct its call automatically.
-
-### Multi-step approval chains
+<details>
+<summary><strong>Multi-step approval chains</strong></summary>
 
 A tool can require approval from more than one role, not just a single yes/no:
 
@@ -260,10 +276,13 @@ The run stays paused until every required role has approved — recorded via
 clobbering any already recorded (writing to `scratch` directly can silently destroy a
 partially-satisfied chain — use `record_approval`, not a manual dict assignment).
 
-### Time-boxed approvals
+</details>
 
-A gated tool can carry a deadline. If nobody approves in time, the run transitions to a new
-terminal status, `EXPIRED`, instead of waiting forever:
+<details>
+<summary><strong>Time-boxed approvals</strong></summary>
+
+A gated tool can carry a deadline. If nobody approves in time, the run transitions to a new terminal
+status, `EXPIRED`, instead of waiting forever:
 
 ```python
 @tool(requires_approval=True, approval_timeout_seconds=3600.0)
@@ -275,24 +294,29 @@ result = await agent.resume(run_id)            # default: status -> EXPIRED if t
 result = await agent.resume(run_id, on_expired="raise")  # or raise RunExpiredError instead
 ```
 
-### Human-in-the-Loop Input (Ask for Input)
+</details>
 
-While approval gates pause the engine for a binary yes/no decision, sometimes the agent needs a specific piece of information from a human (like an API key, 2FA code, or clarification). You can use the built-in `ask_human` tool (or raise `InputRequired` directly in your own tools). 
+<details>
+<summary><strong>Human-in-the-loop input (ask for input)</strong></summary>
 
-When triggered, the engine suspends execution exactly like an approval, transitioning the run to `WAITING_ON_HUMAN`. You can then provide the text response back via the API to resume execution:
+While approval gates pause the engine for a binary yes/no, sometimes the agent needs a specific piece of
+information from a human (an API key, a 2FA code, a clarification). Use the built-in `ask_human` tool —
+the engine suspends execution exactly like an approval, then resumes with the answer:
 
 ```python
 from kestrion.agent.tools import ask_human
 
 # The agent invokes ask_human and the run halts.
-# The user's application queries the status and prompts the human for input:
+# Your app asks the human, then:
 await agent.provide_input(run_id, text="My favorite color is Blue.", tool="ask_human")
-# The engine records the input and resumes execution cleanly!
 ```
 
-### Vision & Multi-modal Support
+</details>
 
-Kestrion treats image inputs natively via strictly typed content blocks (`TextBlock` and `ImageBlock`). You can seamlessly pass a list of these blocks directly to the agent's `run()` method instead of a standard string. Kestrion automatically maps them to the correct wire format for your chosen provider (Anthropic, OpenAI, or Ollama):
+<details>
+<summary><strong>Vision & multi-modal inputs</strong></summary>
+
+Images are native, strictly-typed content blocks mapped automatically to each provider's wire format:
 
 ```python
 import base64
@@ -307,17 +331,22 @@ result = await agent.run([
 ])
 ```
 
-### Parallel tool calls
+</details>
 
-If a model requests multiple tool calls in one turn, Kestrion runs them concurrently rather than
-one at a time — with a safety guarantee: a batch either fully executes or cleanly pauses with
-nothing partially run. If any call in the batch is gated and unapproved, **none** of the calls in
-that batch run, not even the safe ones sitting alongside it.
+<details>
+<summary><strong>Parallel tool calls — batch-safe</strong></summary>
 
-### Sub-agents
+If a model requests multiple tool calls in one turn, Kestrion runs them concurrently — with a safety
+guarantee: a batch either fully executes or cleanly pauses with nothing partially run. If any call in the
+batch is gated and unapproved, **none** of the calls in that batch run, not even the safe ones sitting
+alongside it.
 
-Any `Agent` can be wrapped as a tool another agent calls — delegation with zero new engine
-machinery:
+</details>
+
+<details>
+<summary><strong>Sub-agents, delegation, and handoff</strong></summary>
+
+Any `Agent` can be wrapped as a tool another agent calls — delegation with zero new engine machinery:
 
 ```python
 specialist = Agent(provider=..., tools=[...], store=shared_store_url)
@@ -332,10 +361,18 @@ If the sub-agent's run pauses for approval, the **parent** run pauses too — th
 `scratch["_pending_approval"]["missing_roles"]` will contain `"sub_agent:<run_id>"`, naming exactly
 which nested run needs resuming first.
 
-### MCP client
+Handoff is the other direction and fully transfers the conversation:
+`Agent.as_handoff_target()` hands the entire conversation to another agent, which takes over
+completely (the original agent does not resume control).
+
+</details>
+
+<details>
+<summary><strong>MCP client — consume external tools</strong></summary>
 
 Connect to a real MCP server and use its tools exactly like `@tool` functions, including approval
-gating:
+gating. MCP itself has no approval concept — `requires_approval` here is how you opt specific MCP
+tools into Kestrion's gating, by name:
 
 ```python
 from kestrion.mcp.client import MCPClient
@@ -345,13 +382,13 @@ async with MCPClient.stdio(command="python3", args=["my_mcp_server.py"]) as clie
     agent = Agent(provider=..., tools=tools, store="sqlite:///agent_runs.db")
 ```
 
-MCP itself has no approval concept — `requires_approval` here is how you opt specific MCP tools
-into Kestrion's gating, by name.
+</details>
 
-### MCP server
+<details>
+<summary><strong>MCP server — expose an agent (safely)</strong></summary>
 
-Expose a Kestrion `Agent` as a real MCP server so something like Claude Code can connect to it
-and call its full reasoning loop as a single tool:
+Expose a Kestrion `Agent` as a real MCP server so something like Claude Code can connect and call its
+full reasoning loop as a single tool:
 
 ```python
 from kestrion.mcp.server import serve_agent
@@ -361,16 +398,17 @@ mcp_server = serve_agent(agent, name="ops-agent", description="Ask the ops agent
 mcp_server.run(transport="stdio")
 ```
 
-This exposes one MCP tool — `ask_agent(prompt)` — rather than the agent's individual raw tools.
-That's intentional: exposing raw tools would let a caller invoke them directly, bypassing
-`Engine.call_tool`'s approval gating entirely. The full reasoning loop, including all approval
-gates, runs on every `ask_agent` call. A paused run is surfaced as a clear message (not an MCP
-error) so the caller knows a human approval is pending.
+This deliberately exposes ONE MCP tool — `ask_agent(prompt)` — rather than the agent's individual raw
+tools. Exposing raw tools would let a caller invoke them directly, bypassing `Engine.call_tool`'s approval
+gating entirely. The full reasoning loop, including all approval gates, runs on every `ask_agent` call,
+and a paused run is surfaced as a clear message (not an MCP error).
 
-### Pipeline / multi-agent orchestration
+</details>
 
-Run a team of agents as a **DAG** — some agents execute concurrently, others wait until their
-upstream dependencies finish:
+<details>
+<summary><strong>Pipeline / multi-agent orchestration</strong></summary>
+
+Run a team of agents as a **DAG** — some concurrently, others waiting on upstream results:
 
 ```python
 from kestrion.scheduler import Pipeline, AgentTask, RateLimiterConfig
@@ -391,37 +429,46 @@ pipeline = Pipeline(
 )
 
 results = await pipeline.run()
-for name, result in results.items():
-    print(f"{name}: {result.status.value} — {result.run_result.output[:80]}")
 ```
 
-`researcher_a` and `researcher_b` run **concurrently** in the worker pool. `synthesizer` only
-starts once both complete — dependency resolution uses `asyncio.Event` per task, with no polling.
-If one task fails, independent branches keep running (`fail_fast=False` default); dependents are
-marked `SKIPPED` with a clear reason. Every run is stored in the shared SQLite store and visible
-in `kestrion dashboard`.
+`researcher_a` and `researcher_b` run concurrently in the worker pool; `synthesizer` starts only when
+both finish (dependency resolution uses `asyncio.Event` per task, no polling). If one task fails,
+independent branches keep running (`fail_fast=False` default); dependents are marked `SKIPPED` with a
+clear reason. Every run lands in the shared store and is visible in `kestrion dashboard`.
 
-### Secure Code Sandbox
+</details>
 
-Run dynamically generated Python code in a strictly isolated, secure environment via `CodeSandboxToolkit`:
+<details>
+<summary><strong>First-class Pydantic tool schemas</strong></summary>
+
+Tools accept strongly-typed Pydantic `BaseModel` instances directly. Kestrion extracts the nested JSON
+schema (field descriptions, `ge`/`le` constraints) and parses incoming arguments into validated models:
 
 ```python
-from kestrion.tools import CodeSandboxToolkit
+from pydantic import BaseModel, Field
+from kestrion.agent.decorators import tool
 
-# Execute code locally in an isolated temp directory or via Docker
-sandbox = CodeSandboxToolkit(workspace_dir="./tmp", mode="subprocess")
+class ClusterScaleRequest(BaseModel):
+    service_name: str = Field(description="Name of the deployment/service to scale")
+    target_replicas: int = Field(ge=1, le=20, description="Target number of pods (1-20)")
+    canary: bool = Field(default=False, description="Whether to scale as canary rollout")
 
-agent = Agent(
-    provider=...,
-    tools=sandbox.get_tools() # Adds run_python_code, write_file, read_file, list_files
-)
+@tool(requires_approval=True)
+def scale_service(request: ClusterScaleRequest) -> dict:
+    """Scale a microservice deployment with strict validation rules."""
+    return {"status": "scaled", "service": request.service_name, "replicas": request.target_replicas}
 ```
 
-The sandbox strictly blocks path traversal (e.g. `../../etc/passwd`), sanitizes environment variables to hide API keys, and automatically cleans up temporary files on `sandbox.close()`.
+If an LLM produces arguments failing validation (e.g. `target_replicas=50`), `@tool` returns a clean
+`ToolResult.error` with the validation message back to the LLM so it can correct its call automatically.
 
-### Structured Outputs (JSON Mode)
+</details>
 
-Kestrion agents can return guaranteed, schema-validated Python objects instead of raw text by passing an `output_schema` to the `Agent`. We support Pydantic models natively and handle cross-provider JSON schema injection seamlessly:
+<details>
+<summary><strong>Structured outputs (JSON mode)</strong></summary>
+
+Return guaranteed, schema-validated Python objects instead of raw text, with cross-provider JSON schema
+injection:
 
 ```python
 from pydantic import BaseModel, Field
@@ -431,13 +478,36 @@ class Employee(BaseModel):
     role: str = Field(description="Job title")
 
 agent = Agent(provider=..., output_schema=Employee)
-
 result = await agent.run("Find prime numbers up to 10")
 ```
 
-### Retrieval-Augmented Generation (RAG) Toolkit
+</details>
 
-Equip agents with native vector search capabilities using a flexible `VectorStore` protocol (with a zero-setup `ChromaDB` integration out of the box):
+<details>
+<summary><strong>Secure code sandbox</strong></summary>
+
+Run dynamically generated Python in a strictly isolated environment:
+
+```python
+from kestrion.tools import CodeSandboxToolkit
+
+sandbox = CodeSandboxToolkit(workspace_dir="./tmp", mode="subprocess")
+agent = Agent(
+    provider=...,
+    tools=sandbox.get_tools()  # run_python_code, write_file, read_file, list_files
+)
+```
+
+The sandbox strictly blocks path traversal (e.g. `../../etc/passwd`), sanitizes environment variables to
+hide API keys, and cleans up temporary files on `sandbox.close()`.
+
+</details>
+
+<details>
+<summary><strong>RAG / vector search</strong></summary>
+
+Equip agents with native vector search via a flexible `VectorStore` protocol (zero-setup in-memory store
+or ChromaDB):
 
 ```python
 from kestrion.agent import Agent
@@ -453,124 +523,87 @@ with open("company_policies.md") as f:
 agent = Agent(provider=..., tools=toolkit.get_tools())
 ```
 
-### CLI
+</details>
 
-```bash
-pip install kestrion
+<details>
+<summary><strong>Calling REST or SOAP APIs from a tool</strong></summary>
 
-# Scaffold a new project
-kestrion init ./my-agent
+`@tool` wraps any Python function — there's no special Kestrion API for HTTP:
 
-# Run an agent script
-kestrion run agent.py
+```python
+import httpx
+from kestrion.agent.decorators import tool
 
-# Generate Kubernetes manifests
-kestrion deploy --target k8s --name my-agent --image registry.example.com/my-agent:latest
-
-# Print the event timeline trace of a run
-kestrion trace run_id --store kestrion_runs.db
-
-# Output execution trace as a Mermaid flowchart diagram
-kestrion trace run_id --store kestrion_runs.db --mermaid
-
-# Time-travel debug: fork a run at a specific event sequence
-kestrion fork run_id --at-seq 5
-
-# Start an interactive terminal chat with your agent (REPL)
-kestrion chat agent.py
-
-# Launch the visual web dashboard
-kestrion dashboard --port 8000
-
-# Launch the dashboard with live-chat enabled (requires your agent script)
-kestrion dashboard agent.py --port 8000
+@tool
+def get_order_status(order_id: str) -> dict:
+    """Fetch order status from the orders API."""
+    response = httpx.get(f"https://api.example.com/orders/{order_id}", timeout=10.0)
+    response.raise_for_status()
+    return response.json()
 ```
 
-`kestrion deploy` generates a complete K8s manifest (Namespace, ConfigMap, Secret stub,
-Deployment, PersistentVolumeClaim, Service) and a `Dockerfile`. It never puts a real API key
-in the output — only a clearly-labelled placeholder. See the generated files' inline comments
-for what to fill in before `kubectl apply`.
+Any exception — timeout, 4xx/5xx, connection error — becomes a clean `ToolResult.error` rather than
+crashing the run. What's **not** automatic: timeouts, retries, and secrets handling are on you to write
+explicitly. See [`examples/rest_api_tool`](examples/rest_api_tool) for the patterns that matter in
+practice. SOAP follows the identical shape with `zeep` instead of `httpx`.
 
-## Live Trace DAG Dashboard
+</details>
 
-The visual dashboard (`kestrion dashboard`) includes real-time WebSocket event streaming and an interactive SVG/DOM DAG visualization:
+## CLI quick reference
+
+| Category | Commands |
+|----------|----------|
+| **Project** | `kestrion init ./my-agent` |
+| **Run & chat** | `kestrion run agent.py` · `kestrion chat agent.py` |
+| **Traces** | `kestrion trace run_id --store db` · `--mermaid` for a flowchart |
+| **Time travel** | `kestrion fork run_id --at-seq 5` |
+| **Dashboard** | `kestrion dashboard --port 8000` (add an agent script for live chat) |
+| **Streaming** | `kestrion serve agent.py` (WebSockets) |
+| **Deploy** | `kestrion deploy --target k8s --name my-agent --image ...` |
+
+`kestrion deploy` generates a complete K8s manifest (Namespace, ConfigMap, Secret stub, Deployment,
+PersistentVolumeClaim, Service) and a `Dockerfile`. It never puts a real API key in the output — only a
+clearly-labelled placeholder.
+
+## Live trace-DAG dashboard
 
 ```bash
-# Launch dashboard on any SQLite event store
 kestrion dashboard --port 8000 --store agent_runs.db
 ```
 
-* **Interactive Trace DAG**: Visualizes the state-machine graph (`__entry__` ➔ `__llm__` ➔ `__tools__`), sub-agent handoffs, approval pauses, and branching multiverse universe executions in real-time.
-* **Live WebSocket Streaming**: As new events are logged to the store, the client automatically receives updates over WebSocket without page refreshes.
-* **Direct Inspection**: Click on any node or tool execution in the DAG to inspect full input payloads, model completion parameters, tool arguments, and cost/token breakdowns.
+- **Interactive Trace DAG**: the state-machine graph (`__entry__` ➔ `__llm__` ➔ `__tools__`), sub-agent
+  handoffs, approval pauses, and branching multiverse executions, rendered in real time.
+- **Live WebSocket streaming**: new events appear as they're logged, no page refresh.
+- **Direct inspection**: click any node or tool execution to see full input payloads, model completion
+  parameters, tool arguments, and cost/token breakdowns.
 
-## Enterprise Observability
+## Enterprise observability & security
 
-Kestrion provides dual-stack production telemetry:
-
-### 1. OpenTelemetry GenAI Semantic Conventions
-Connect to Datadog, Honeycomb, Dynatrace, or Jaeger using official OTel GenAI attributes:
+**OpenTelemetry GenAI conventions** — Datadog, Honeycomb, Dynatrace, or Jaeger via standard spans
+(`gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.tool.name`):
 
 ```python
 from kestrion.telemetry import OpenTelemetryProvider
-from kestrion.agent.agent import Agent
 
-agent = Agent(
-    provider=provider,
-    tools=tools,
-    telemetry=OpenTelemetryProvider(service_name="payment-agent"),
-)
+agent = Agent(provider=provider, tools=tools, telemetry=OpenTelemetryProvider(service_name="payment-agent"))
 ```
-Emits standard spans (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.tool.name`).
 
-### 2. Structured JSON Logging (NDJSON)
-Zero external dependencies, ready for ingestion into CloudWatch, Datadog, Splunk, or Loki:
+**Structured NDJSON logging** — zero external dependencies, ready for CloudWatch, Datadog, Splunk, or Loki:
 
 ```python
 from kestrion.observability import configure_structured_logging
-
-# Formats all standard logging into structured single-line JSON with duration_ms
 configure_structured_logging(level="INFO")
 ```
 
-Multiple telemetry providers can be combined simultaneously using `CompositeTelemetryProvider` or passing a list: `Agent(telemetry=[otel_provider, logger_provider])`.
+Multiple telemetry providers compose via `CompositeTelemetryProvider` or by passing a list.
 
-## Security & Compliance
-
-Kestrion is designed for enterprise environments where security is a prerequisite, not an afterthought:
-- **Secret Management**: API keys and tokens are never stored in plain text or passed in state. They are injected at runtime via the `SecretProvider` protocol.
-- **Immutable Audit Log**: Every LLM request, tool execution, and state change is durably recorded in the Event Log.
-- **RBAC Approval Gates**: Mutating actions can be gated behind role-based multi-step approval chains.
-- **Data Loss Prevention**: The `PIIRedactionMiddleware` automatically scrubs sensitive PII before data is sent to external AI providers.
-- **Vulnerability Disclosure**: See [SECURITY.md](SECURITY.md) for reporting policies.
-
-For a deep dive into Kestrion's security posture, see the [Security Architecture](docs/security.md) documentation.
-
-## Governance & Commercial Support
-
-Kestrion is built to be a dependable foundation for enterprise workloads. We have structured the project to ensure longevity, transparent roadmapping, and reliable support.
-
-- **Contribution Model:** See [CONTRIBUTING.md](CONTRIBUTING.md) for how we accept patches and govern major design changes.
-- **Vulnerability Disclosure:** See [SECURITY.md](SECURITY.md) for private reporting policies.
-- **Public Roadmap:** The living roadmap and active design discussions are available on [GitHub Issues](https://github.com/VinayakDubey07/kestrion/issues) and [roadmap.md](roadmap.md).
-
-**Enterprise Support**
-If your team is evaluating Kestrion for a production deployment, we offer dedicated design partnerships and commercial support to ensure your success.
-- **Enterprise Support & Inquiries:** vinayak@kestrion.in
-## What you can build with this today
-
-- Tool-calling agents where some actions are safe to auto-run and others need a human in the loop
-  first — infrastructure agents, ops bots, anything touching a database or cluster.
-- Multi-step approval workflows requiring sign-off from more than one role, optionally with a
-  deadline after which the request expires.
-- Agents that delegate sub-tasks to other agents, including correct approval propagation when a
-  sub-agent's action needs sign-off.
-- Agents that call tools sourced from a real MCP server, not just hand-written Python functions.
-- Agents that need to survive a crash or restart mid-task. `agent.resume(run_id)` works from a
-  totally different process than the one that started the run.
-- Multi-turn tool use, including multiple tool calls per turn running concurrently.
-- **Multi-agent research pipelines and orchestration** — run a team of agents as a DAG where
-  some agents run concurrently and others wait for upstream results to arrive before starting.
+**Security posture** (deep dive in [Security Architecture](docs/security.md)):
+- API keys and tokens are never stored in plain text or passed in state — injected at runtime via the
+  `SecretProvider` protocol
+- Every LLM request, tool execution, and state change is durably recorded in the immutable event log
+- Mutating actions gated behind role-based multi-step approval chains
+- `PIIRedactionMiddleware` scrubs sensitive PII before data is sent to external AI providers
+- Vulnerability disclosure policy in [SECURITY.md](SECURITY.md)
 
 ## Known gaps (honest, not aspirational)
 
@@ -596,7 +629,7 @@ If your team is evaluating Kestrion for a production deployment, we offer dedica
   original agent stays in control).
 - **Memory/context compaction is built.** Long-running conversations are automatically summarized
   by the agent when history thresholds (`max_history_turns` or `max_history_tokens`) are exceeded.
-- **Pipeline orchestration is built.** The `kestrion.scheduler` package provides a `Pipeline` class with a DAG-based runner, bounded `WorkerPool`, and shared token-bucket `RateLimiter` with exponential backoff. See [`examples/pipeline_demo.py`](examples/pipeline_demo.py) and the `### Pipeline / multi-agent orchestration` section.
+- **Pipeline orchestration is built.** The `kestrion.scheduler` package provides a `Pipeline` class with a DAG-based runner, bounded `WorkerPool`, and shared token-bucket `RateLimiter` with exponential backoff. See [`examples/pipeline_demo.py`](examples/pipeline_demo.py) and the Pipeline section above.
 
 ## Examples
 
@@ -635,6 +668,16 @@ If your team is evaluating Kestrion for a production deployment, we offer dedica
   [Checkpointing](docs/concepts/checkpointing.md) ·
   [Approval Gates](docs/concepts/approval-gates.md) ·
   [Sub-Agents vs. Handoff](docs/concepts/sub-agents-vs-handoff.md)
+- [API Reference](docs/api-reference/index.md) · [Security](docs/security.md)
+
+## Governance & commercial support
+
+- **Contribution model:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Vulnerability disclosure:** [SECURITY.md](SECURITY.md)
+- **Public roadmap:** [GitHub Issues](https://github.com/VinayakDubey07/kestrion/issues) and [roadmap.md](roadmap.md)
+
+Evaluating Kestrion for production? We offer design partnerships and commercial support:
+**vinayak@kestrion.in**
 
 ## Development
 
@@ -644,15 +687,17 @@ cd kestrion
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest tests/ -v
+pytest tests/ -v          # fast, hermetic; live tests auto-skip without Ollama/Postgres
 ruff check src/ tests/
 ```
 
 ## Roadmap
 
-Next up: Autonomous Tool-Smithing, Budget Guardrails (token/USD hard caps), Shadow Mode Replay Evals, Chronos Time-Travel Visual Scrubber, and Event Subscriptions & Webhooks. All 25 agentic features are built — see the [CHANGELOG](CHANGELOG.md) for the full history.
-See [roadmap.md](roadmap.md) for the detailed, dated plan.
+Next up: Autonomous Tool-Smithing, Budget Guardrails (token/USD hard caps), Shadow Mode Replay Evals,
+Chronos Time-Travel Visual Scrubber, and Event Subscriptions & Webhooks. All 25 agentic features are
+built — see the [CHANGELOG](CHANGELOG.md) for the full history and [roadmap.md](roadmap.md) for the
+detailed, dated plan.
 
 ## License
 
-Apache 2.0
+Apache 2.0 — see [LICENSE](LICENSE).
