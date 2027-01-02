@@ -819,6 +819,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default="127.0.0.1", help="host to bind the server to (default: 127.0.0.1)")
     p_serve.add_argument("--port", type=int, default=8765, help="port to bind the server to (default: 8765)")
 
+    # replay + eval (replay-based evals)
+    from kestrion.cli.replay import register_subparsers as register_replay_subparsers
+    register_replay_subparsers(sub)
+
     return parser
 
 
@@ -842,6 +846,11 @@ def main() -> None:
         "chat": cmd_chat,
         "serve": cmd_serve,
     }
+
+    from kestrion.cli.replay import cmd_eval, cmd_replay
+
+    handlers["replay"] = cmd_replay
+    handlers["eval"] = cmd_eval
     sys.exit(handlers[args.command](args))
 
 

@@ -48,6 +48,19 @@ design rationale, this is the API surface itself.
   Async handler tasks are drained before the engine call returns; handler failures are
   isolated from the run
 
+## Replay & evals (`kestrion.replay`)
+
+- `kestrion.replay.RecordedLLMProvider` — serves LLM responses recorded in a run's event
+  log, in order; golden replay runs with zero live model calls
+- `kestrion.replay.golden_replay` / `kestrion.replay.run_eval` — orchestrations; the CLI
+  commands `kestrion replay` / `kestrion eval` wrap them
+- `kestrion.replay.compare_runs` / `ReplayDiff` — the deterministic structural diff
+  (status, tool trajectory, tool results, final output, tokens, cost)
+- `kestrion.replay.LLMJudge` / `EvalScorecard` — the optional LLM-as-judge layer,
+  kept explicitly separate from the deterministic diff
+- `Agent.rebind(provider=, store=)` — swap a constructed agent's runtime in place; the
+  hook replay/evals bind through
+
 ## Agent (`kestrion.agent`)
 
 The ergonomic, user-facing layer built on top of `core`.

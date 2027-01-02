@@ -22,12 +22,12 @@ from __future__ import annotations
 import asyncio
 import inspect
 import uuid
-from typing import Any, Callable
+from typing import Any, Callable, cast
 from dataclasses import asdict, dataclass
 
 from kestrion.core.engine import Engine
 from kestrion.core.subscriptions import EventFilter, EventHandler
-from kestrion.core.types import AgentState, Event, EventType, NodeResult, RunStatus, TelemetryProvider, Tool, ToolResult, ToolSpec
+from kestrion.core.types import AgentState, CheckpointStore, Event, EventType, NodeResult, RunStatus, TelemetryProvider, Tool, ToolResult, ToolSpec
 from kestrion.agent.registry import ToolRegistry
 from kestrion.core.errors import (
     ApprovalRequired,
@@ -775,6 +775,42 @@ class Agent:
         Returns an idempotent unsubscribe callable.
         """
         return self._engine.subscribe(event_type, handler)
+
+    def rebind(
+        self,
+        provider: LLMProvider | None = None,
+        store: CheckpointStore | None = None,
+    ) -> None:
+        """
+        Swap the LLM provider and/or the backing store on a constructed
+        agent, in place. This is the runtime hook that replay and evals
+        are built on: a golden replay rebinds a
+        ``kestrion.replay.RecordedLLMProvider`` seeded from an old run's
+        event log; a shadow eval rebinds the new model under test. Also
+        useful for hot-swapping models without re-declaring tools.
+
+        Rebuilding the internal loop node is the load-bearing detail:
+        ``_AgentLoopNode`` (and the SummarizationNode inside it) capture
+        the provider at construction time, so simply assigning
+        ``agent._provider`` would leave the run loop still calling the
+        old model. ``store`` swaps the engine's persistence target the
+        same way, so the rebound agent's runs land in the caller's
+        store (e.g. the one the original run lives in).
+
+        Affects only new runs started after the call; it never touches
+        already-persisted runs, and nothing about the swap is written to
+        the event log.
+        """
+        if provider is not None:
+            self._provider = provider
+        if store is not None:
+            self._store = store
+            self._engine.store = store
+        # Rebuild the loop node so both the run loop and the compaction
+        # summarizer hold the (possibly new) provider. Agent always wires
+        # a plain dict into Engine.nodes, so the indexed assignment is
+        # safe despite Engine's Mapping-typed view.
+        cast(dict[str, Any], self._engine.nodes)["agent_loop"] = _AgentLoopNode(self)
 
     def as_tool(self, name: str, description: str) -> SubAgentTool:
         """

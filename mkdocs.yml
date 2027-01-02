@@ -30,6 +30,7 @@ nav:
       - MCP: api-reference/mcp.md
       - Storage: api-reference/store.md
       - Webhooks: api-reference/webhooks.md
+      - Replay & Evals: api-reference/replay.md
 
 plugins:
   - search

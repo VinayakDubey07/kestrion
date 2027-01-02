@@ -227,6 +227,7 @@ flowchart TD
 | 📚 | **RAG / vector search** | `RAGToolkit` + `VectorStore` |
 | 🔀 | **Multi-verse execution** | `MultiverseAgent` |
 | 🔔 | **Event subscriptions & webhooks** | `agent.on(...)` / `WebhookForwarder` |
+| 🔁 | **Golden replay & replay evals** | `kestrion replay` / `kestrion eval` |
 | 📡 | **Real-time streaming** | `stream_to_vercel` / `kestrion serve` |
 | 📊 | **Live trace-DAG dashboard** | `kestrion dashboard` |
 
@@ -265,6 +266,8 @@ flowchart TD
 | DAG Multi-Agent Scheduler | Proven | `kestrion.scheduler.Pipeline` + token-bucket `RateLimiter` |
 | Time-Travel Debugging | Proven | `kestrion fork <run_id> --at-seq <seq>` |
 | Event Subscriptions & Webhooks | Proven | `Engine.subscribe()` / `Agent.on()` + `WebhookForwarder` |
+| Golden Replay (zero-model CI regression) | Proven | `kestrion replay <run_id> --file agent.py` — exit 1 on drift |
+| Shadow-Mode Replay Evals (LLM judge) | Proven | `kestrion eval <run_id> --model ... --judge ...` |
 
 </details>
 
@@ -568,6 +571,7 @@ practice. SOAP follows the identical shape with `zeep` instead of `httpx`.
 | **Run & chat** | `kestrion run agent.py` · `kestrion chat agent.py` |
 | **Traces** | `kestrion trace run_id --store db` · `--mermaid` for a flowchart |
 | **Time travel** | `kestrion fork run_id --at-seq 5` |
+| **Replay & evals** | `kestrion replay run_id --file agent.py` (golden: zero model calls, CI-gateable) · `kestrion eval run_id --file agent.py --model ollama:qwen3.5:9b --judge ollama:qwen3.5:9b` |
 | **Dashboard** | `kestrion dashboard --port 8000` (add an agent script for live chat) |
 | **Streaming** | `kestrion serve agent.py` (WebSockets) |
 | **Deploy** | `kestrion deploy --target k8s --name my-agent --image ...` |
