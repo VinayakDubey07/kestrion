@@ -158,8 +158,8 @@ Since we've moved significantly faster than the original 3-month pace, these are
    - Built-in `ask_human` tool, `InputRequired` exception, `Engine.provide_input()` and `Agent.provide_input()` APIs. Live-verified with Ollama. Test: `tests/unit/test_human_input.py`.
 4. ~~**Time-Travel Debugging & Run Forking**~~ **(BUILT)**
    - `kestrion fork <run_id> --at-seq <seq>` — branch off a past checkpoint, tweak the prompt or tool output, and replay without starting over.
-5. **Event Subscriptions & Webhooks**
-   - A pub/sub mechanism to easily hook into engine events (e.g., `on("waiting_on_human") -> send_slack_message()`).
+5. ~~**Event Subscriptions & Webhooks**~~ **(BUILT)**
+   - ~~A pub/sub mechanism to easily hook into engine events (e.g., `on("waiting_on_human") -> send_slack_message()`).~~ Implemented via `Engine.subscribe()` / `Agent.on()` with tracked-task delivery drained at every engine boundary (no fire-and-forget), handler error isolation, and the stdlib-only `kestrion.webhooks.WebhookForwarder` for HTTP delivery. Tests: `tests/unit/test_subscriptions.py`.
 6. ~~**Token Streaming & Generative UI Adapter**~~ **(BUILT)**
    - ~~Yield events and tokens in real-time for chat UIs.~~ Implemented via `kestrion.adapters.vercel.stream_to_vercel` utilizing the Vercel Data Stream Protocol (`0:`, `8:`, `9:`, `d:`).
 7. ~~**Vision / Multi-modal Support**~~ **(BUILT)**
@@ -193,5 +193,5 @@ The 25-feature baseline is solid. These are the 6 highest-leverage next items:
 2. **Budget Guardrails (Cost Circuit Breaker)** — Hard/soft token and USD caps per run. Soft cap injects a graceful warning into the agent's context; hard cap emits `BUDGET_EXHAUSTED` and terminates cleanly.
 3. **Shadow Mode Replay Evals** — Replay historical SQLite runs from `seq=0` against updated models or prompt changes with automated LLM-as-a-judge comparison diffs and regression scorecards.
 4. **Chronos Visual Scrubber** — Interactive time-travel debugging slider in `kestrion dashboard`. Scrub through any run's event sequence and fork a new universe from any step with a single click.
-5. **Event Subscriptions & Webhooks** — A pub/sub mechanism to hook into engine events (`on("waiting_on_human") -> send_slack_message()`).
+5. ~~**Event Subscriptions & Webhooks**~~ **(BUILT)** — ~~A pub/sub mechanism to hook into engine events (`on("waiting_on_human") -> send_slack_message()`).~~ Now `Engine.subscribe()` / `Agent.on()` + `kestrion.webhooks.WebhookForwarder`.
 6. **Migrate to MCP SDK 2.x** — the 2.x SDK renames `FastMCP` → `MCPServer` (`mcp.server.mcpserver`), `streamablehttp_client` → `streamable_http_client`, and `Tool.inputSchema` → `input_schema`. Until this lands, the `mcp` extra is pinned to `mcp>=1.5.0,<2` (see CHANGELOG 0.8.1). Port with compat shims so both SDK lines keep working, mirroring the optional-import fallback pattern already used in `cli/dashboard.py`.

@@ -8,6 +8,8 @@ docstrings.
 
 ::: kestrion.core.engine
 
+::: kestrion.core.subscriptions
+
 ::: kestrion.core.errors
 
 ::: kestrion.core.secrets

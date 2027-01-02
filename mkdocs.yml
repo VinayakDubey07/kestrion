@@ -29,6 +29,7 @@ nav:
       - LLM Providers: api-reference/llm.md
       - MCP: api-reference/mcp.md
       - Storage: api-reference/store.md
+      - Webhooks: api-reference/webhooks.md
 
 plugins:
   - search

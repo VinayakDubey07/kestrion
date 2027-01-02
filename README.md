@@ -226,6 +226,7 @@ flowchart TD
 | 🧪 | **Secure code sandbox** | `CodeSandboxToolkit` |
 | 📚 | **RAG / vector search** | `RAGToolkit` + `VectorStore` |
 | 🔀 | **Multi-verse execution** | `MultiverseAgent` |
+| 🔔 | **Event subscriptions & webhooks** | `agent.on(...)` / `WebhookForwarder` |
 | 📡 | **Real-time streaming** | `stream_to_vercel` / `kestrion serve` |
 | 📊 | **Live trace-DAG dashboard** | `kestrion dashboard` |
 
@@ -263,6 +264,7 @@ flowchart TD
 | Multi-Role Approval Chains & Deadlines | Proven | `@tool(requires_approval=[...], approval_timeout_seconds=...)` |
 | DAG Multi-Agent Scheduler | Proven | `kestrion.scheduler.Pipeline` + token-bucket `RateLimiter` |
 | Time-Travel Debugging | Proven | `kestrion fork <run_id> --at-seq <seq>` |
+| Event Subscriptions & Webhooks | Proven | `Engine.subscribe()` / `Agent.on()` + `WebhookForwarder` |
 
 </details>
 

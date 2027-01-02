@@ -22,10 +22,11 @@ from __future__ import annotations
 import asyncio
 import inspect
 import uuid
-from typing import Any
+from typing import Any, Callable
 from dataclasses import asdict, dataclass
 
 from kestrion.core.engine import Engine
+from kestrion.core.subscriptions import EventFilter, EventHandler
 from kestrion.core.types import AgentState, Event, EventType, NodeResult, RunStatus, TelemetryProvider, Tool, ToolResult, ToolSpec
 from kestrion.agent.registry import ToolRegistry
 from kestrion.core.errors import (
@@ -752,6 +753,28 @@ class Agent:
         if and_resume:
             return await self.resume(run_id)
         return None
+
+    def on(
+        self, event_type: EventFilter, handler: EventHandler
+    ) -> Callable[[], None]:
+        """
+        Subscribe a handler to this agent's engine events — the ergonomic
+        spelling of ``Engine.subscribe()`` and the entry point for
+        issue #8's motivating example::
+
+            agent.on(EventType.HUMAN_INTERVENTION, notify_slack)
+
+        Handlers fire as events are appended to this agent's runs; sync
+        handlers run inline (keep them fast), async handlers are drained
+        before ``run``/``resume``/``approve``/``provide_input`` return, so
+        side effects like webhook deliveries are postconditions, not
+        fire-and-forget. Handler exceptions are isolated — they are
+        logged and never corrupt the run. See ``Engine.subscribe`` for
+        the full semantics (matching, wildcards, fork behavior).
+
+        Returns an idempotent unsubscribe callable.
+        """
+        return self._engine.subscribe(event_type, handler)
 
     def as_tool(self, name: str, description: str) -> SubAgentTool:
         """

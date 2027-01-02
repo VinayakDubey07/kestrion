@@ -14,6 +14,7 @@ engine's core loop from day one.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 from datetime import datetime, timedelta
@@ -44,6 +45,13 @@ from .errors import (
     InvalidToolInputError,
     InputRequired,
     RunExpiredError,
+)
+from .subscriptions import (
+    EventFilter,
+    EventHandler,
+    SubscriberRegistry,
+    Unsubscribe,
+    is_async_handler,
 )
 
 logger = logging.getLogger("kestrion.engine")
@@ -79,10 +87,69 @@ class Engine:
         # In production this is what a UI "approve kubectl apply" button
         # calls into, or a Slack approval workflow, etc.
         self.approval_callback = approval_callback or (lambda *_: False)
+        # Process-local reactivity (issue #8): handlers fire as events are
+        # appended. Not durable state — the event log + store remain the
+        # only sources of truth. Async handler tasks live here under strong
+        # references so the GC cannot collect them mid-flight (the #26
+        # bug class), and are drained before any engine call returns.
+        self._subscriptions = SubscriberRegistry()
+        self._pending_subscriber_tasks: set[asyncio.Task[None]] = set()
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    def subscribe(self, event_filter: EventFilter, handler: EventHandler) -> Unsubscribe:
+        """
+        Subscribe a handler to engine events as they are appended (issue #8).
+
+        Fires for every event this engine appends to a live run's log —
+        including events appended by ``record_event()``, ``approve_pending_tool()``
+        and ``provide_input()``, not just the run loop's own emissions.
+        The motivating case is decoupled production reactivity::
+
+            def notify_slack(evt: Event) -> None:
+                if evt.payload.get("reason") == "approval_required":
+                    send_slack_message(f"Run {evt.run_id} awaits approval")
+
+            engine.subscribe(EventType.HUMAN_INTERVENTION, notify_slack)
+
+        Semantics, stated honestly:
+
+        - ``event_filter`` is an ``EventType`` (or its string value, e.g.
+          ``"tool_call_started"``) or ``"*"`` for all events.
+        - Sync handlers run inline in the event loop — keep them fast.
+          Async handlers are scheduled as tracked tasks and the engine
+          drains them before returning at every natural boundary (run
+          completion, approval/input pause, expiry, approve, input), so
+          delivery is a postcondition of the call that produced the event,
+          not a fire-and-forget hope.
+        - Handler exceptions are isolated: logged, never propagated into
+          the run. A broken webhook must not corrupt a durable run.
+        - Subscriptions are process-local. They are reactivity hooks, not
+          durable state: a run resumed in another process re-registers its
+          own handlers. ``fork()`` replays cloned history and deliberately
+          does not re-notify (subscribers already saw those events happen
+          in the source run; re-firing would double-send every webhook).
+
+        Returns an idempotent unsubscribe callable.
+        """
+        return self._subscriptions.subscribe(event_filter, handler)
+
+    async def drain_subscribers(self) -> None:
+        """
+        Await all in-flight async subscriber tasks, isolating their
+        exceptions (logged, never raised). Called automatically at every
+        engine boundary; public so long-running host apps (e.g. the
+        dashboard server) can also flush on demand.
+        """
+        pending = [t for t in self._pending_subscriber_tasks if not t.done()]
+        if not pending:
+            return
+        results = await asyncio.gather(*pending, return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                logger.error("Subscriber handler failed: %s", result)
 
     async def start(self, run_id: str | None = None, **initial_scratch) -> AgentState:
         run_id = run_id or new_id("run")
@@ -133,6 +200,10 @@ class Engine:
                     {"tool": pending.get("tool"), "expired_at": expires_at},
                 )
                 await self._checkpoint(state)
+                # RUN_EXPIRED was just emitted — flush its subscribers
+                # before returning or raising, same delivery guarantee
+                # as every other engine boundary.
+                await self.drain_subscribers()
                 if on_expired == "raise":
                     raise RunExpiredError(run_id, pending.get("tool", "<unknown>"), expires_at)
                 return state
@@ -190,7 +261,10 @@ class Engine:
                 tokens_out=evt.tokens_out,
                 cost_usd=evt.cost_usd,
             )
-            seq = await self.store.append_event(cloned_evt)
+            # notify=False: fork replays cloned history into a new run.
+            # Subscribers already observed these events in the source run;
+            # re-firing here would double-send every webhook notification.
+            seq = await self._append(cloned_evt, notify=False)
             state.last_event_seq = seq
             self._fold(state, cloned_evt)
             
@@ -217,8 +291,12 @@ class Engine:
         if scratch_override:
             state.scratch.update(scratch_override)
             
-        # Persist the forked checkpoint
+        # Persist the forked checkpoint. The replayed clone events above
+        # are silent (notify=False), but this new CHECKPOINT_SAVED is a
+        # genuinely new event — drain its subscribers like every other
+        # engine boundary.
         await self._checkpoint(state)
+        await self.drain_subscribers()
         return new_run_id
 
     async def approve_pending_tool(
@@ -292,10 +370,14 @@ class Engine:
             payload={"reason": "approval_granted", "tool": tool, "role": role},
             node=state.current_node,
         )
-        seq = await self.store.append_event(approval_event)
+        seq = await self._append(approval_event)
         state.last_event_seq = seq
 
         await self._checkpoint(state)
+        # Delivery is a postcondition: a subscriber reacting to
+        # "approval_granted" (e.g. an audit webhook) has finished by the
+        # time this method returns.
+        await self.drain_subscribers()
         return state
 
     async def provide_input(self, run_id: str, text: str, tool: str | None = None) -> AgentState:
@@ -366,10 +448,12 @@ class Engine:
             payload={"reason": "input_provided", "tool": tool, "text": text},
             node=state.current_node,
         )
-        seq = await self.store.append_event(input_event)
+        seq = await self._append(input_event)
         state.last_event_seq = seq
 
         await self._checkpoint(state)
+        # Same delivery postcondition as approve_pending_tool.
+        await self.drain_subscribers()
         return state
 
     @staticmethod
@@ -402,6 +486,15 @@ class Engine:
     # ------------------------------------------------------------------
 
     async def _drive(self, state: AgentState) -> AgentState:
+        try:
+            return await self._drive_loop(state)
+        finally:
+            # Every path out of the run loop — completion, approval/input
+            # pause, expiry, or failure — flushes in-flight subscriber
+            # tasks first. No fire-and-forget escapes the engine.
+            await self.drain_subscribers()
+
+    async def _drive_loop(self, state: AgentState) -> AgentState:
         step_count = 0
         while state.status == RunStatus.RUNNING and state.current_node is not None:
             if step_count >= self.max_steps:
@@ -488,7 +581,7 @@ class Engine:
 
             # Fold this node's events into state, then advance.
             for evt in result.events:
-                seq = await self.store.append_event(evt)
+                seq = await self._append(evt)
                 state.last_event_seq = seq
                 self._fold(state, evt)
             state.scratch.update(result.state_updates)
@@ -612,10 +705,9 @@ class Engine:
         immediately — same durability guarantee as call_tool's internal
         _emit calls.
         """
-        seq = await self.store.append_event(event)
+        seq = await self._append(event)
         state.last_event_seq = seq
         if self.telemetry:
-            import asyncio
             asyncio.create_task(self.telemetry.on_event(event))
         self._fold(state, event)
 
@@ -623,15 +715,48 @@ class Engine:
     # Event sourcing plumbing
     # ------------------------------------------------------------------
 
+    async def _append(self, evt: Event, notify: bool = True) -> int:
+        """
+        Single choke point for persisting an event. Every append in the
+        engine goes through here, which is what makes subscriber
+        notification impossible to accidentally bypass with a future new
+        append site. ``notify=False`` is used only by fork(), which replays
+        cloned history (see subscribe()'s docstring for why re-firing
+        subscribers there would double-send).
+        """
+        seq = await self.store.append_event(evt)
+        if notify:
+            self._notify(evt)
+        return seq
+
+    def _notify(self, evt: Event) -> None:
+        """
+        Dispatch an event to matching subscribers. Sync handlers run
+        inline (fast, must not block); async handlers become tracked
+        tasks under strong references — drained by drain_subscribers()
+        at every engine boundary, never fire-and-forget.
+        """
+        for handler in self._subscriptions.handlers_for(evt):
+            if is_async_handler(handler):
+                task = asyncio.create_task(handler(evt))
+                self._pending_subscriber_tasks.add(task)
+                task.add_done_callback(self._pending_subscriber_tasks.discard)
+            else:
+                try:
+                    handler(evt)
+                except Exception:
+                    logger.exception(
+                        "Sync subscriber %r failed for event %s", handler, evt.type.value
+                    )
+
     async def _emit(self, state: AgentState, type: EventType, payload: dict) -> Event:
         evt = Event.create(run_id=state.run_id, type=type, payload=payload, node=state.current_node)
-        seq = await self.store.append_event(evt)
+        seq = await self._append(evt)
         state.last_event_seq = seq
         self._fold(state, evt)
         if self.telemetry:
             # We don't await this directly to avoid blocking the engine's core loop
             # on external I/O (like an OTel exporter sending over the network).
-            import asyncio
             asyncio.create_task(self.telemetry.on_event(evt))
         return evt
 
