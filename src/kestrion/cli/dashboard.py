@@ -3,8 +3,8 @@ import sqlite3
 import asyncio
 import threading
 from pathlib import Path
-from http.server import HTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
 
 from kestrion.core.engine import Engine
 from kestrion.store.sqlite_store import SQLiteCheckpointStore
@@ -61,8 +61,17 @@ class DashboardHTTPHandler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[3] == "export":
                 self.handle_export_run(parts[2])
                 return
-            if len(parts) == 5 and parts[3] == "state" and parts[4] == "seq":
-                seq = int(parsed.query.split("=")[1]) if "=" in parsed.query else None
+            # Time-travel state reconstruction accepts both the current
+            # shape (/state?seq=N — what dashboard.html requests) and the
+            # legacy shape (/state/seq?seq=N), which previously was the
+            # only one routed: the /state?seq=N form silently 404'd.
+            is_state_route = (
+                (len(parts) == 4 and parts[3] == "state")
+                or (len(parts) == 5 and parts[3] == "state" and parts[4] == "seq")
+            )
+            if is_state_route:
+                seq_values = parse_qs(parsed.query).get("seq")
+                seq = int(seq_values[0]) if seq_values else None
                 self.handle_run_state_at_seq(parts[2], seq)
                 return
             if len(parts) == 3:
@@ -186,9 +195,24 @@ class DashboardHTTPHandler(BaseHTTPRequestHandler):
             self.send_error(500, f"Database error: {exc}")
 
     def handle_list_runs(self):
+        """
+        Paginated list of runs: /api/runs?limit=N&offset=M.
+
+        The response is an envelope {runs, total, limit, offset} so the
+        client can page with "Load more" — previously this returned every
+        run in the store and JSON-parsed every checkpoint blob per
+        request, which falls over on stores with thousands of runs.
+        """
+        query = parse_qs(urlparse(self.path).query)
+        try:
+            limit = min(max(int(query.get("limit", ["100"])[0]), 1), 500)
+            offset = max(int(query.get("offset", ["0"])[0]), 0)
+        except ValueError:
+            self.send_json({"runs": [], "total": 0, "error": "limit/offset must be integers"}, status=400)
+            return
         try:
             conn = sqlite3.connect(self.db_path)
-            query = """
+            rows = conn.execute("""
                 SELECT c.run_id, c.created_at, c.state_blob
                 FROM checkpoints c
                 INNER JOIN (
@@ -197,13 +221,21 @@ class DashboardHTTPHandler(BaseHTTPRequestHandler):
                     GROUP BY run_id
                 ) latest ON c.run_id = latest.run_id AND c.event_seq = latest.max_seq
                 ORDER BY c.created_at DESC
-            """
-            rows = conn.execute(query).fetchall()
+                LIMIT ? OFFSET ?
+            """, (limit, offset)).fetchall()
 
-            # Get event counts per run
+            total = conn.execute("SELECT COUNT(DISTINCT run_id) FROM checkpoints").fetchone()[0]
+
+            # Event counts scoped to this page only, not the whole events table
+            run_ids = [r[0] for r in rows]
             event_counts = {}
-            for r in conn.execute("SELECT run_id, COUNT(*) FROM events GROUP BY run_id").fetchall():
-                event_counts[r[0]] = r[1]
+            if run_ids:
+                placeholders = ",".join("?" * len(run_ids))
+                for r in conn.execute(
+                    f"SELECT run_id, COUNT(*) FROM events WHERE run_id IN ({placeholders}) GROUP BY run_id",
+                    run_ids,
+                ).fetchall():
+                    event_counts[r[0]] = r[1]
 
             conn.close()
 
@@ -226,7 +258,7 @@ class DashboardHTTPHandler(BaseHTTPRequestHandler):
                 except (json.JSONDecodeError, TypeError):
                     pass
 
-            self.send_json(runs)
+            self.send_json({"runs": runs, "total": total, "limit": limit, "offset": offset})
         except Exception as exc:
             self.send_error(500, f"Database error: {exc}")
 
@@ -729,7 +761,11 @@ def start_dashboard(db_path: str, host: str, port: int, script: str | None = Non
             "ws_url": None
         }
 
-    server = HTTPServer((host, port), DashboardHTTPHandler)
+    # ThreadingHTTPServer so one slow request (e.g. a big export) can't
+    # block every other API call on the single request thread the plain
+    # HTTPServer would have. Handlers open their own sqlite connections,
+    # which is safe from multiple threads under WAL.
+    server = ThreadingHTTPServer((host, port), DashboardHTTPHandler)
     print(f"Kestrion Console running at http://{host}:{port}")
     print(f"Reading database: {db_path}")
     print("Press Ctrl+C to stop.")

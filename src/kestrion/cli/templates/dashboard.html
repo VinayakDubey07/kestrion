@@ -87,6 +87,15 @@
       0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(5, 150, 105, 0.4); }
       50% { opacity: 0.6; box-shadow: 0 0 0 6px rgba(5, 150, 105, 0); }
     }
+    .live-indicator.reconnecting {
+      color: var(--warn);
+      background: #fffbeb;
+      border-color: #fde68a;
+    }
+    .live-indicator.reconnecting .live-dot {
+      background: var(--warn);
+      animation: pulse 2s ease-in-out infinite;
+    }
 
     .graph-toolbar {
       display: flex; align-items: center; justify-content: space-between;
@@ -228,6 +237,15 @@
     .runs-list { flex: 1; overflow-y: auto; }
     .runs-list::-webkit-scrollbar { width: 5px; }
     .runs-list::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 3px; }
+
+    .load-more-btn {
+      display: flex; width: calc(100% - 28px); margin: 10px 14px 14px;
+      justify-content: center; align-items: center;
+      background: var(--surface-2); border: 1px dashed var(--rule); color: var(--text-dim);
+      font-size: 11px; font-weight: 600; padding: 8px 12px; border-radius: 6px;
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    .load-more-btn:hover { background: var(--surface-3); color: var(--text); border-style: solid; transform: none; }
 
     .run-item {
       padding: 12px 14px; border-bottom: 1px solid var(--rule-soft);
@@ -759,15 +777,37 @@
     }
 
     // ── Runs list ─────────────────────────────────────────────────────
+    const RUNS_PAGE_SIZE = 100;
+    let runsTotal = 0;
+
     async function loadRuns() {
       try {
-        const res = await fetch('/api/runs');
-        runsData = await res.json();
+        const res = await fetch(`/api/runs?limit=${RUNS_PAGE_SIZE}&offset=0`);
+        const data = await res.json();
+        runsData = data.runs || [];
+        runsTotal = data.total ?? runsData.length;
         renderRunsList();
         if (currentRunId) loadRunDetails(currentRunId);
         loadAnalytics();
       } catch (err) {
         console.error('Failed to load runs:', err);
+      }
+    }
+
+    async function loadMoreRuns() {
+      try {
+        const res = await fetch(`/api/runs?limit=${RUNS_PAGE_SIZE}&offset=${runsData.length}`);
+        const data = await res.json();
+        // Live updates can shift runs between pages between fetches, so
+        // merge by run_id rather than trusting offset arithmetic.
+        const seen = new Set(runsData.map(r => r.run_id));
+        for (const r of (data.runs || [])) {
+          if (!seen.has(r.run_id)) { runsData.push(r); seen.add(r.run_id); }
+        }
+        runsTotal = data.total ?? runsTotal;
+        renderRunsList();
+      } catch (err) {
+        console.error('Failed to load more runs:', err);
       }
     }
 
@@ -784,32 +824,41 @@
 
       if (filtered.length === 0) {
         list.innerHTML = '<div style="padding: 20px; text-align: center; color: var(--text-faint); font-size: 13px;">No matching runs</div>';
-        return;
+      } else {
+        filtered.forEach(run => {
+          const item = document.createElement('div');
+          item.className = `run-item ${run.run_id === currentRunId ? 'active' : ''}`;
+          item.onclick = () => selectRun(run.run_id);
+
+          const date = new Date(run.timestamp || Date.now()).toLocaleTimeString();
+          const displayName = run.task_name || run.run_id;
+          const subLabel = run.task_name ? `<span class="run-id-sub">${run.run_id}</span>` : '';
+          const evtBadge = run.event_count ? `<span class="event-count-badge">${run.event_count} events</span>` : '';
+
+          item.innerHTML = `
+            <div class="run-item-header">
+              <span class="run-id">${displayName}${evtBadge}</span>
+              <span class="badge ${run.status}">${run.status.replace(/_/g, ' ')}</span>
+            </div>
+            ${subLabel}
+            <div class="run-item-meta">
+              <span>${date} · ${run.total_tokens.toLocaleString()} tokens</span>
+              <span>$${(run.total_cost_usd || 0).toFixed(5)}</span>
+            </div>
+          `;
+          list.appendChild(item);
+        });
       }
 
-      filtered.forEach(run => {
-        const item = document.createElement('div');
-        item.className = `run-item ${run.run_id === currentRunId ? 'active' : ''}`;
-        item.onclick = () => selectRun(run.run_id);
-
-        const date = new Date(run.timestamp || Date.now()).toLocaleTimeString();
-        const displayName = run.task_name || run.run_id;
-        const subLabel = run.task_name ? `<span class="run-id-sub">${run.run_id}</span>` : '';
-        const evtBadge = run.event_count ? `<span class="event-count-badge">${run.event_count} events</span>` : '';
-
-        item.innerHTML = `
-          <div class="run-item-header">
-            <span class="run-id">${displayName}${evtBadge}</span>
-            <span class="badge ${run.status}">${run.status.replace(/_/g, ' ')}</span>
-          </div>
-          ${subLabel}
-          <div class="run-item-meta">
-            <span>${date} · ${run.total_tokens.toLocaleString()} tokens</span>
-            <span>$${(run.total_cost_usd || 0).toFixed(5)}</span>
-          </div>
-        `;
-        list.appendChild(item);
-      });
+      // Pagination: only the first page is loaded by default; offer the
+      // rest on demand instead of rendering the whole store at once.
+      if (runsData.length < runsTotal) {
+        const more = document.createElement('button');
+        more.className = 'load-more-btn';
+        more.innerText = `Load more (${runsData.length} of ${runsTotal} loaded)`;
+        more.onclick = loadMoreRuns;
+        list.appendChild(more);
+      }
     }
 
     function filterRuns() { renderRunsList(); }
@@ -1574,17 +1623,32 @@
     // ── WebSocket Live Streaming ──────────────────────────────────────
     let socket = null;
     let wsReconnectTimer = null;
-    let pollInterval = null;
+    let wsReconnectAttempts = 0;
+    let wsHadConnection = false;
+
+    function scheduleWsReconnect() {
+      // Exponential backoff, capped: 1s, 2s, 4s, 8s, then 15s. A fixed
+      // retry interval hammers a restarting server and gives up no
+      // faster than it needs to.
+      const delay = Math.min(15000, 1000 * Math.pow(2, wsReconnectAttempts));
+      wsReconnectAttempts++;
+      updateLiveIndicator('reconnecting');
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = setTimeout(initWebSocket, delay);
+    }
 
     async function initWebSocket() {
       try {
         const res = await fetch('/api/ws_info');
         if (!res.ok) {
           fallbackToPolling();
+          scheduleWsReconnect();
           return;
         }
         const info = await res.json();
         if (!info.enabled || !info.ws_port) {
+          // WS is disabled server-side (no websockets package) — polling
+          // is the intended mode here, not a failure to retry.
           fallbackToPolling();
           return;
         }
@@ -1595,59 +1659,90 @@
       } catch (err) {
         console.warn('Failed to get ws_info, using polling:', err);
         fallbackToPolling();
+        scheduleWsReconnect();
       }
     }
 
-    function updateLiveIndicator(isLive, isWs) {
+    function updateLiveIndicator(state) {
       const ind = document.getElementById('live-indicator');
       const dot = document.getElementById('live-dot');
       const txt = document.getElementById('live-text');
       if (!ind || !dot || !txt) return;
 
-      if (isWs) {
+      if (state === 'ws') {
         ind.className = 'live-indicator';
         dot.className = 'live-dot';
         dot.style.background = 'var(--green)';
         txt.innerText = 'LIVE (WS)';
         ind.title = 'Real-time WebSocket streaming connected';
+      } else if (state === 'reconnecting') {
+        ind.className = 'live-indicator reconnecting';
+        dot.className = 'live-dot';
+        dot.style.background = 'var(--warn)';
+        txt.innerText = 'RECONNECTING…';
+        ind.title = 'Stream dropped — retrying with backoff, catching up via HTTP';
       } else {
         ind.className = 'live-indicator poll-live';
         dot.className = 'live-dot warn';
         dot.style.background = 'var(--warn)';
         txt.innerText = 'POLLING (HTTP)';
-        ind.title = 'Streaming disconnected - falling back to HTTP polling';
+        ind.title = 'Streaming unavailable - using HTTP polling';
       }
     }
 
+    let dataPollInterval = null;
+    let analyticsInterval = null;
+
+    function startDataPolling() {
+      if (!dataPollInterval) dataPollInterval = setInterval(loadRuns, 4000);
+    }
+
+    function stopDataPolling() {
+      if (dataPollInterval) { clearInterval(dataPollInterval); dataPollInterval = null; }
+    }
+
+    function startAnalyticsHeartbeat() {
+      if (!analyticsInterval) analyticsInterval = setInterval(loadAnalytics, 30000);
+    }
+
     function fallbackToPolling() {
-      updateLiveIndicator(false, false);
-      if (!pollInterval) {
-        pollInterval = setInterval(loadRuns, 4000);
-      }
+      updateLiveIndicator('polling');
+      startDataPolling();
     }
 
     function connectWebSocket(wsUrl) {
       if (socket) {
-        try { socket.close(); } catch (_) {}
+        // Detach handlers before closing so the old socket's onclose
+        // can't schedule a duplicate reconnect alongside this attempt.
+        const old = socket;
+        socket = null;
+        old.onclose = null;
+        old.onerror = null;
+        try { old.close(); } catch (_) {}
       }
 
       try {
         socket = new WebSocket(wsUrl);
       } catch (err) {
         fallbackToPolling();
+        scheduleWsReconnect();
         return;
       }
 
       socket.onopen = () => {
-        updateLiveIndicator(true, true);
-        if (pollInterval) {
-          clearInterval(pollInterval);
-          pollInterval = null;
-        }
-        // Heartbeat analytics sync
-        pollInterval = setInterval(() => {
+        updateLiveIndicator('ws');
+        stopDataPolling();
+        if (wsHadConnection) {
+          // Reconnected after a drop: events emitted server-side during
+          // the gap never reached us, so catch up in full before
+          // trusting the stream again.
+          loadRuns();
           loadAnalytics();
-        }, 30000);
+        }
+        wsHadConnection = true;
+        wsReconnectAttempts = 0;
+        // Heartbeat analytics sync
+        startAnalyticsHeartbeat();
       };
 
       socket.onmessage = (event) => {
@@ -1668,15 +1763,14 @@
       };
 
       socket.onerror = () => {
-        fallbackToPolling();
+        // onclose always follows onerror for a failed/rejected socket;
+        // reconnect scheduling happens there, not here.
       };
 
       socket.onclose = () => {
+        if (socket !== null) socket = null;
         fallbackToPolling();
-        clearTimeout(wsReconnectTimer);
-        wsReconnectTimer = setTimeout(() => {
-          initWebSocket();
-        }, 3000);
+        scheduleWsReconnect();
       };
     }
 

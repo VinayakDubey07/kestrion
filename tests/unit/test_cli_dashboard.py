@@ -2,6 +2,7 @@ import sys
 import os
 import json
 import tempfile
+import urllib.error
 import urllib.request
 import threading
 import time
@@ -24,6 +25,31 @@ def run_cli(*args, env_extra=None):
         CLI + list(args),
         capture_output=True, text=True, env=env,
     )
+
+def _make_store_with_runs(tmp_path, n_runs: int) -> str:
+    """Create a temp SQLite store containing n_runs completed runs."""
+    db_path = str(Path(tmp_path) / "many.db")
+    store = SQLiteCheckpointStore(path=db_path)
+
+    async def _populate():
+        for i in range(n_runs):
+            run_id = f"run_{i:03d}"
+            state = AgentState(run_id=run_id, total_tokens=i)
+            state.status = RunStatus.COMPLETED
+            evt = Event.create(run_id=run_id, type=EventType.RUN_STARTED)
+            seq = await store.append_event(evt)
+            state.last_event_seq = seq
+            await store.save(Checkpoint(
+                checkpoint_id=new_id("ckpt"),
+                run_id=run_id,
+                state=state,
+                created_at=datetime.now(timezone.utc),
+                event_seq=seq,
+            ))
+
+    asyncio.run(_populate())
+    return db_path
+
 
 @pytest.fixture
 def temp_db_with_run():
@@ -89,12 +115,15 @@ def test_dashboard_api(temp_db_with_run):
     time.sleep(0.5) # Let the server start
     
     try:
-        # Test /api/runs
+        # Test /api/runs (paginated envelope: {runs, total, limit, offset})
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs") as res:
             assert res.status == 200
             data = json.loads(res.read().decode())
-            assert len(data) == 1
-            assert data[0]["run_id"] == run_id
+            assert data["total"] == 1
+            assert len(data["runs"]) == 1
+            assert data["runs"][0]["run_id"] == run_id
+            assert data["limit"] == 100
+            assert data["offset"] == 0
             
         # Test /api/runs/<run_id>
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs/{run_id}") as res:
@@ -210,4 +239,132 @@ def test_dashboard_ws_broadcaster(temp_db_with_run):
         asyncio.run(client_receive())
     finally:
         broadcaster.stop()
+
+
+def test_dashboard_api_pagination(tmp_path):
+    db_path = _make_store_with_runs(tmp_path, n_runs=25)
+
+    from kestrion.cli.dashboard import DashboardHTTPHandler
+    DashboardHTTPHandler.db_path = db_path
+
+    from http.server import ThreadingHTTPServer
+    server = ThreadingHTTPServer(("127.0.0.1", 0), DashboardHTTPHandler)
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever)
+    thread.daemon = True
+    thread.start()
+    time.sleep(0.2)
+
+    try:
+        # First page
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs?limit=10&offset=0") as res:
+            assert res.status == 200
+            data = json.loads(res.read().decode())
+            assert data["total"] == 25
+            assert len(data["runs"]) == 10
+            assert data["limit"] == 10
+            assert data["offset"] == 0
+
+        # Last partial page
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs?limit=10&offset=20") as res:
+            data = json.loads(res.read().decode())
+            assert data["total"] == 25
+            assert len(data["runs"]) == 5
+
+        # Oversized limit is clamped server-side, not a 500
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs?limit=9999") as res:
+            data = json.loads(res.read().decode())
+            assert data["limit"] == 500
+            assert len(data["runs"]) == 25
+
+        # Non-integer params are a clean 400, not a 500
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs?limit=abc")
+            raise AssertionError("expected HTTP 400")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_dashboard_concurrent_requests(temp_db_with_run):
+    """ThreadingHTTPServer must serve overlapping requests on separate threads."""
+    db_path, _run_id = temp_db_with_run
+
+    from kestrion.cli.dashboard import DashboardHTTPHandler
+    DashboardHTTPHandler.db_path = db_path
+
+    from http.server import ThreadingHTTPServer
+    server = ThreadingHTTPServer(("127.0.0.1", 0), DashboardHTTPHandler)
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever)
+    thread.daemon = True
+    thread.start()
+    time.sleep(0.2)
+
+    statuses = []
+
+    def hit():
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs?limit=5") as res:
+                statuses.append(res.status)
+        except Exception as exc:  # noqa: BLE001
+            statuses.append(exc)
+
+    try:
+        threads = [threading.Thread(target=hit) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+        assert statuses.count(200) == 8
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_dashboard_state_at_seq_routes(temp_db_with_run):
+    """
+    Regression test: dashboard.html requests /api/runs/<id>/state?seq=N
+    (4 path segments), but the server only routed the legacy
+    /state/seq?seq=N shape — the current shape 404'd. Both must route.
+    """
+    db_path, run_id = temp_db_with_run
+
+    from kestrion.cli.dashboard import DashboardHTTPHandler
+    DashboardHTTPHandler.db_path = db_path
+
+    from http.server import ThreadingHTTPServer
+    server = ThreadingHTTPServer(("127.0.0.1", 0), DashboardHTTPHandler)
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever)
+    thread.daemon = True
+    thread.start()
+    time.sleep(0.2)
+
+    try:
+        # Current frontend shape
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs/{run_id}/state?seq=2") as res:
+            assert res.status == 200
+            data = json.loads(res.read().decode())
+            assert data["run_id"] == run_id
+
+        # Legacy shape still routes
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs/{run_id}/state/seq?seq=2") as res:
+            assert res.status == 200
+            data = json.loads(res.read().decode())
+            assert data["run_id"] == run_id
+
+        # events_up_to is inclusive (seq <= N), so a seq past the last
+        # event legitimately returns the latest state. The 404 case is
+        # "no events at or before seq" — e.g. seq=0.
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs/{run_id}/state?seq=0")
+            raise AssertionError("expected HTTP 404")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 404
+    finally:
+        server.shutdown()
+        server.server_close()
 
