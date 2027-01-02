@@ -36,8 +36,8 @@ need `POSTGRES_DSN`.
   (`feat:`, `fix:`, `docs:`, `chore:`, ...).
 - Every new feature ships with tests and a CHANGELOG entry under `[Unreleased]`.
 - Docs live in `docs/` (mkdocs-material; `mkdocs serve` to preview).
-- `internal/` is git-ignored local working material — do not commit it. `roadmap.md` is tracked
-  (despite a stale `.gitignore` entry) — keep it accurate when plans change.
+- `internal/`, `ex-projects/`, and `test-project/` are git-ignored local working material — do not
+  commit them. `roadmap.md` is tracked — keep it accurate when plans change.
 - Release: publish a GitHub Release from a `vX.Y.Z` tag; that triggers the PyPI publish
   workflow (trusted publishing — no tokens).
 

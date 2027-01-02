@@ -18,19 +18,18 @@ doc/build/
 .mypy_cache/
 .ipynb_checkpoints/
 
-# Databases & local state
+# Databases & local state (*.db covers kestrion_runs.db, demo_runs.db, unused.db, ...)
 *.db
 *.db-journal
 *.sqlite
-kestrion_runs.db
-demo_runs.db
-unused.db
+*.db-wal
+*.db-shm
 
 # Project-specific ignored folders
 internal/
 test-project/
+ex-projects/
 my-agent-k8s.yaml
-roadmap.md
 site/
 dist/
 
