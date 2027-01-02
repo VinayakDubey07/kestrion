@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **OpenAI provider crash on malformed tool-call JSON**: `OpenAIProvider.complete` called `json.loads` on tool-call arguments bare — one truncated or empty `arguments` payload (common when a response is cut off by `max_tokens`, or for no-arg tools) crashed the entire run. It now recovers the same way `OllamaProvider` already does: the call is surfaced with empty arguments plus a visible note so the model can see the failure and retry, instead of an unhandled exception taking down the run. Also emits a synthetic id (`openai_call_N`) when an OpenAI-compatible endpoint omits the call id.
+- **Ollama tool results now carry `tool_name`**: `OllamaProvider` sent tool-result messages as `{"role": "tool", "content": ...}` only. Newer Ollama servers require `tool_name` on tool messages to route the result back to the originating tool; the provider now resolves it from the preceding assistant message's tool calls (no core type change — `Message` still carries only `tool_call_id`), and omits it gracefully when the call id is unknown.
 - **Headless-Linux import safety for `kestrion.tools`**: `tools/os.py` only caught `ImportError` around the optional pyautogui import, but pyautogui raises `KeyError: 'DISPLAY'` at import time on headless Linux — which crashed the entire `kestrion.tools` package import (and test collection on headless CI runners). The guard now catches any import-time exception; the package imports cleanly, and `OSToolkit()` still raises its clear "install kestrion[os]" error at construction time.
 
 ## [0.8.1] - 2027-01-02

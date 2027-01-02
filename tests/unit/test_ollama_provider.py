@@ -6,6 +6,7 @@ tests fake the HTTP response shape directly.
 
 import httpx
 
+from kestrion.llm.base import Message, ToolCallRequest
 from kestrion.llm.ollama_provider import OllamaProvider
 
 
@@ -119,3 +120,36 @@ async def test_ollama_provider_handles_no_tool_calls(monkeypatch):
     assert response.tool_calls == []
     assert response.text == "It's sunny today."
     assert response.stop_reason == "end_turn"
+
+
+def test_ollama_tool_result_messages_carry_tool_name():
+    """
+    Regression test: newer Ollama servers require `tool_name` on
+    role="tool" messages to route the result back to the originating
+    tool. The provider resolves it from the assistant message's
+    tool_calls (Message only carries tool_call_id).
+    """
+    provider = OllamaProvider(model="llama3.1")
+    messages = [
+        Message(
+            role="assistant",
+            content=None,
+            tool_calls=[ToolCallRequest(id="call_1", name="get_weather", arguments={"city": "Bangalore"})],
+        ),
+        Message(role="tool", tool_call_id="call_1", content="sunny, 31C"),
+    ]
+
+    out = provider._to_ollama_messages(messages, system=None)
+
+    assert out[0]["role"] == "assistant"
+    assert out[1] == {"role": "tool", "content": "sunny, 31C", "tool_name": "get_weather"}
+
+
+def test_ollama_tool_result_message_without_known_call_id_omits_tool_name():
+    """A tool message with no matching assistant tool_call keeps the old shape."""
+    provider = OllamaProvider(model="llama3.1")
+    messages = [Message(role="tool", tool_call_id="call_x", content="result")]
+
+    out = provider._to_ollama_messages(messages, system=None)
+
+    assert out == [{"role": "tool", "content": "result"}]

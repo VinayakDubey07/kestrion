@@ -132,21 +132,42 @@ class OpenAIProvider:
         choice = response.choices[0]
 
         tool_calls = []
+        malformed_calls: list[str] = []
         if choice.message.tool_calls:
-            for tc in choice.message.tool_calls:
+            for i, tc in enumerate(choice.message.tool_calls):
+                # Models occasionally emit malformed or truncated JSON
+                # arguments (cut off mid-object by max_tokens, or an empty
+                # string for no-arg tools). Surfacing this as a synthetic
+                # tool call with an error lets the agent loop recover (the
+                # LLM sees the failure and can retry) instead of crashing
+                # the whole run with an unhandled exception — the same
+                # recovery pattern OllamaProvider already uses.
+                try:
+                    args = json.loads(tc.function.arguments)
+                except json.JSONDecodeError:
+                    malformed_calls.append(tc.function.name or f"call_{i}")
+                    args = {}
                 tool_calls.append(
                     ToolCallRequest(
-                        id=tc.id,
+                        id=tc.id or f"openai_call_{i}",
                         name=tc.function.name,
-                        arguments=json.loads(tc.function.arguments),
+                        arguments=args,
                     )
                 )
+
+        text = choice.message.content
+        if malformed_calls:
+            note = (
+                f"[kestrion: malformed tool-call arguments from model for: "
+                f"{', '.join(malformed_calls)} — treated as empty arguments]"
+            )
+            text = f"{text}\n{note}" if text else note
 
         tokens_in = response.usage.prompt_tokens if response.usage else 0
         tokens_out = response.usage.completion_tokens if response.usage else 0
 
         return LLMResponse(
-            text=choice.message.content,
+            text=text,
             tool_calls=tool_calls,
             tokens_in=tokens_in,
             tokens_out=tokens_out,

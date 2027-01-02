@@ -48,14 +48,25 @@ class OllamaProvider:
         out: list[dict[str, Any]] = []
         if system:
             out.append({"role": "system", "content": system})
+        # Tool-result Messages carry only tool_call_id, but Ollama's chat API
+        # wants a `tool_name` on role="tool" messages — newer servers require
+        # it to route the result back to the originating tool. Resolve it from
+        # the assistant message's tool_calls while walking the history, so no
+        # core type has to change.
+        call_id_to_name: dict[str, str] = {}
         for m in messages:
             if m.role == "system" and system:
                 continue
             if m.role == "tool":
                 # Ollama's chat API expects tool results as role="tool" content.
                 content_str = m.content if isinstance(m.content, str) else str(m.content or "")
-                out.append({"role": "tool", "content": content_str})
+                tool_msg: dict[str, Any] = {"role": "tool", "content": content_str}
+                if m.tool_call_id and m.tool_call_id in call_id_to_name:
+                    tool_msg["tool_name"] = call_id_to_name[m.tool_call_id]
+                out.append(tool_msg)
             elif m.role == "assistant" and m.tool_calls:
+                for tc in m.tool_calls:
+                    call_id_to_name[tc.id] = tc.name
                 content = ""
                 if isinstance(m.content, str):
                     content = m.content
